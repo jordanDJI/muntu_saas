@@ -177,9 +177,9 @@ export default function AdminMetricsPage() {
       .catch((e) => setError(e.message));
   }, []);
 
-  if (error) return <div className="p-8" style={{ color: K.red }}>{error}</div>;
+  if (error) return <div className="p-4 md:p-8" style={{ color: K.red }}>{error}</div>;
   if (!metrics) return (
-    <div className="p-8 flex justify-center">
+    <div className="p-4 md:p-8 flex justify-center">
       <div className="w-6 h-6 rounded-full animate-spin" style={{ border: `2px solid ${K.border}`, borderTopColor: K.tealL }} />
     </div>
   );
@@ -189,7 +189,7 @@ export default function AdminMetricsPage() {
   const totalGrowth = growth.reduce((a, d) => a + d.count, 0);
 
   return (
-    <div className="p-8 max-w-6xl">
+    <div className="p-4 md:p-8 max-w-6xl">
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <div>
@@ -281,7 +281,7 @@ export default function AdminMetricsPage() {
           <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: `1px solid ${K.border}` }}>
             <h2 className="text-sm font-medium" style={{ color: K.muted }}>Top Customers</h2>
           </div>
-          <table className="w-full text-xs">
+          <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-xs">
             <thead>
               <tr style={{ borderBottom: `1px solid rgba(170,189,216,0.05)` }}>
                 {["Client", "Statut", "Plan", "MRR", "Sites", "Contacts CRM"].map((h) => (
@@ -313,7 +313,7 @@ export default function AdminMetricsPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </div>
       )}
 

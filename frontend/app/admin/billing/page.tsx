@@ -181,14 +181,14 @@ export default function BillingPage() {
   );
 
   if (error) return (
-    <div className="p-8"><p className="text-red-400">{error}</p></div>
+    <div className="p-4 md:p-8"><p className="text-red-400">{error}</p></div>
   );
 
   const ov = overview ?? {};
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="p-6 space-y-8" style={{ color: "#EEF2F5" }}>
+    <div className="p-4 md:p-6 space-y-8" style={{ color: "#EEF2F5" }}>
 
       {/* ── Header ── */}
       <div className="flex items-center justify-between">
@@ -307,7 +307,7 @@ export default function BillingPage() {
           </div>
         ) : (
           <div className="rounded-xl overflow-x-auto" style={{ background: "#0D1B25", border: "1px solid rgba(170,189,216,0.08)" }}>
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[640px] text-sm">
               <thead>
                 <tr style={{ borderBottom: "1px solid rgba(170,189,216,0.08)" }}>
                   {["Type", "Description", "Tenant", "Montant", "Statut", "Date", "Période", "Actions"].map((h, i) => (
@@ -444,7 +444,7 @@ export default function BillingPage() {
             Abonnements en échec de paiement ({ov.past_due_tenants.length})
           </h2>
           <div className="rounded-xl overflow-x-auto" style={{ background: "#0D1B25", border: "1px solid rgba(224,96,96,0.15)" }}>
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[640px] text-sm">
               <thead>
                 <tr style={{ borderBottom: "1px solid rgba(170,189,216,0.08)" }}>
                   {["Tenant", "Email", "Plan", "Depuis", ""].map((h, i) => (

@@ -53,7 +53,7 @@ export default function DesignRequestsPage() {
   const in_progress = requests.filter((r) => r.status === "in_progress").length;
 
   return (
-    <div style={{ padding: "32px", maxWidth: "960px" }}>
+    <div className="p-4 md:p-8" style={{ maxWidth: "960px" }}>
 
       {/* Header */}
       <div style={{ marginBottom: "28px" }}>

@@ -43,8 +43,11 @@ from app.services.sirene import (  # noqa: E402
     build_query,
     department_from_postal,
     display_name,
+    naf_nomenclature,
     parse_etablissement,
+    saved_or_default,
     sector_for_naf,
+    validate_sector_naf,
 )
 
 
@@ -136,6 +139,45 @@ class SireneTest(unittest.TestCase):
         etab = _etab()
         etab["adresseEtablissement"]["numeroVoieEtablissement"] = "[ND]"
         self.assertEqual(parse_etablissement(etab)["street"], "RUE DE LA REPUBLIQUE")
+
+
+class NafConfigTest(unittest.TestCase):
+    """Liste des codes NAF modifiable depuis l'admin (system_config « prospect_naf_codes »)."""
+
+    def test_nomenclature_is_complete_and_holds_the_defaults(self):
+        names = naf_nomenclature()
+        self.assertEqual(len(names), 732)            # sous-classes NAF rév. 2
+        self.assertEqual(names["96.02A"], "Coiffure")
+        for codes in SECTOR_NAF.values():
+            for code in codes:
+                self.assertIn(code, names)
+
+    def test_valid_list_is_cleaned(self):
+        clean, errors = validate_sector_naf({"beauty": [" 96.02a ", "96.02B", "96.02B"], "trade": []},
+                                            set(naf_nomenclature()))
+        self.assertEqual(errors, [])
+        self.assertEqual(clean["beauty"], ["96.02A", "96.02B"])
+        self.assertEqual(clean["trade"], [])
+        self.assertEqual(clean["health"], [])           # secteur absent = vide, pas importé
+        self.assertEqual(set(clean), set(SECTOR_NAF))
+
+    def test_invalid_entries_are_reported(self):
+        known = set(naf_nomenclature())
+        _, errors = validate_sector_naf({"beauty": ["coiffure"]}, known)
+        self.assertIn("format", errors[0])
+        _, errors = validate_sector_naf({"beauty": ["99.99Z"]}, known)
+        self.assertIn("n'existe pas", errors[0])
+        _, errors = validate_sector_naf({"beauty": ["96.02A"], "health": ["96.02A"]}, known)
+        self.assertIn("déjà dans le secteur", errors[0])
+        _, errors = validate_sector_naf({"immobilier": ["68.31Z"]}, known)
+        self.assertIn("Secteurs inconnus", errors[0])
+
+    def test_falls_back_to_defaults(self):
+        self.assertEqual(saved_or_default(None), SECTOR_NAF)
+        self.assertEqual(saved_or_default({"beauty": ["99.99Z"]}), SECTOR_NAF)   # liste enregistrée invalide
+        custom = saved_or_default({"beauty": ["96.02A"]})
+        self.assertEqual(custom["beauty"], ["96.02A"])
+        self.assertEqual(custom["trade"], [])
 
 
 class ReferralTest(unittest.TestCase):

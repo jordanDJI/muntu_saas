@@ -19,8 +19,12 @@ sont testées dans tests/test_sirene.py.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
 
 import httpx
 
@@ -62,6 +66,85 @@ _NAF_TO_SECTOR: dict[str, str] = {
 
 def sector_for_naf(naf_code: str | None) -> str | None:
     return _NAF_TO_SECTOR.get((naf_code or "").strip().upper())
+
+
+# ── Liste modifiable depuis /admin/acquisition ────────────────────────────────
+# SECTOR_NAF n'est plus que la valeur par défaut : la liste enregistrée dans
+# system_config (clé ci-dessous) la remplace, sans redéploiement.
+
+NAF_CONFIG_KEY = "prospect_naf_codes"
+SECTOR_NAMES = {
+    "health": "Santé", "beauty": "Beauté", "coaching": "Coaching / sport", "finance": "Finance",
+    "trade": "Artisans", "restaurant": "Restauration", "commerce": "Commerce",
+}
+_NAF_FILE = Path(__file__).resolve().parent.parent / "data" / "naf_rev2.json"
+_NAF_RE = re.compile(r"^\d{2}\.\d{2}[A-Z]$")
+
+
+@lru_cache(maxsize=1)
+def naf_nomenclature() -> dict[str, str]:
+    """Nomenclature officielle NAF rév. 2 (INSEE, 732 sous-classes) : code → libellé."""
+    return {r["code"]: r["label"] for r in json.loads(_NAF_FILE.read_text(encoding="utf-8"))}
+
+
+def validate_sector_naf(data: dict, known: set[str]) -> tuple[dict[str, list[str]], list[str]]:
+    """Nettoie une liste saisie dans l'admin. Renvoie (liste propre, erreurs).
+
+    Règles : uniquement les secteurs de SECTOR_NAF ; codes au format NAF et présents
+    dans la nomenclature ; un code dans un seul secteur (sinon une entreprise serait
+    importée deux fois sous deux secteurs). Un secteur vide n'est simplement pas importé.
+    """
+    clean: dict[str, list[str]] = {}
+    errors: list[str] = []
+    owner: dict[str, str] = {}
+    for sector in SECTOR_NAF:
+        codes: list[str] = []
+        for raw in (data or {}).get(sector) or []:
+            code = str(raw).strip().upper()
+            if not _NAF_RE.match(code):
+                errors.append(f"« {raw} » n'est pas un code NAF (format 96.02A).")
+            elif code not in known:
+                errors.append(f"{code} n'existe pas dans la nomenclature NAF rév. 2.")
+            elif code in codes:
+                continue  # doublon dans le même secteur : ignoré
+            elif code in owner:
+                errors.append(f"{code} est déjà dans le secteur « {SECTOR_NAMES[owner[code]]} ».")
+            else:
+                codes.append(code)
+                owner[code] = sector
+        clean[sector] = codes
+    unknown = [k for k in (data or {}) if k not in SECTOR_NAF]
+    if unknown:
+        errors.append(f"Secteurs inconnus : {', '.join(unknown)}.")
+    return clean, errors
+
+
+def saved_or_default(saved) -> dict[str, list[str]]:
+    """Liste enregistrée si elle est valide, sinon la liste par défaut."""
+    if isinstance(saved, dict):
+        clean, errors = validate_sector_naf(saved, set(naf_nomenclature()))
+        if not errors:
+            return clean
+        logger.warning("Liste NAF enregistrée invalide, liste par défaut utilisée : %s", errors[:3])
+    return {sector: list(codes) for sector, codes in SECTOR_NAF.items()}
+
+
+def load_saved_naf() -> dict | None:
+    from app.core.supabase import get_supabase_admin
+    try:
+        rows = (
+            get_supabase_admin().table("system_config").select("value")
+            .eq("key", NAF_CONFIG_KEY).limit(1).execute().data
+        )
+        return rows[0]["value"] if rows else None
+    except Exception as exc:
+        logger.warning("Liste NAF illisible, liste par défaut utilisée : %s", exc)
+        return None
+
+
+def get_sector_naf() -> dict[str, list[str]]:
+    """Codes NAF suivis par secteur : ceux de l'admin, sinon SECTOR_NAF."""
+    return saved_or_default(load_saved_naf())
 
 
 def build_query(naf_codes: list[str], since: date, until: date) -> str:
@@ -159,7 +242,8 @@ def is_configured() -> bool:
     return bool(settings.insee_api_key)
 
 
-async def _fetch_sector(client: httpx.AsyncClient, naf_codes: list[str], since: date, until: date) -> list[dict]:
+async def _fetch_sector(client: httpx.AsyncClient, sector: str, naf_codes: list[str],
+                        since: date, until: date) -> list[dict]:
     rows: list[dict] = []
     cursor = "*"
     query = build_query(naf_codes, since, until)
@@ -181,6 +265,9 @@ async def _fetch_sector(client: httpx.AsyncClient, naf_codes: list[str], since: 
         for etab in payload.get("etablissements") or []:
             parsed = parse_etablissement(etab)
             if parsed:
+                # Le secteur est celui de la liste interrogée : un code ajouté depuis
+                # l'admin n'est pas connu de la table par défaut (sector_for_naf).
+                parsed["sector"] = sector
                 rows.append(parsed)
         next_cursor = (payload.get("header") or {}).get("curseurSuivant")
         if not next_cursor or next_cursor == cursor:
@@ -193,17 +280,18 @@ async def _fetch_sector(client: httpx.AsyncClient, naf_codes: list[str], since: 
 async def fetch_new_companies(since: date, until: date, sectors: list[str] | None = None) -> list[dict]:
     if not is_configured():
         raise RuntimeError("INSEE_API_KEY non configurée")
-    wanted = sectors or list(SECTOR_NAF)
+    config = await asyncio.to_thread(get_sector_naf)  # liste de l'admin, sinon SECTOR_NAF
+    wanted = sectors or list(config)
     results: list[dict] = []
     headers = {_API_KEY_HEADER: settings.insee_api_key, "Accept": "application/json"}
     async with httpx.AsyncClient(timeout=30.0, headers=headers) as client:
         for i, sector in enumerate(wanted):
-            codes = SECTOR_NAF.get(sector)
+            codes = config.get(sector)
             if not codes:
-                continue
+                continue  # secteur vidé dans l'admin : pas importé
             if i:
                 await asyncio.sleep(_REQUEST_PAUSE_S)
-            results.extend(await _fetch_sector(client, codes, since, until))
+            results.extend(await _fetch_sector(client, sector, codes, since, until))
     return results
 
 

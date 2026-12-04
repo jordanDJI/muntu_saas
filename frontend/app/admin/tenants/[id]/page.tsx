@@ -226,9 +226,9 @@ export default function TenantDetailPage() {
     finally { setBusy(false); }
   };
 
-  if (error) return <div className="p-8" style={{ color: K.danger }}>{error}</div>;
+  if (error) return <div className="p-4 md:p-8" style={{ color: K.danger }}>{error}</div>;
   if (!data) return (
-    <div className="p-8 flex justify-center">
+    <div className="p-4 md:p-8 flex justify-center">
       <div className="w-6 h-6 rounded-full animate-spin"
         style={{ border: `2px solid ${K.border}`, borderTopColor: K.tealL }} />
     </div>
@@ -243,7 +243,7 @@ export default function TenantDetailPage() {
   const canDanger = userLevel === "super_admin";                            // L3 uniquement
 
   return (
-    <div className="p-8 max-w-5xl">
+    <div className="p-4 md:p-8 max-w-5xl">
       {/* Toast */}
       {toast && (
         <div className="fixed top-4 right-4 z-50 text-sm px-4 py-2 rounded-lg shadow-lg"
@@ -636,7 +636,7 @@ export default function TenantDetailPage() {
           {overrides.length === 0 ? (
             <p className="text-sm" style={{ color: "rgba(170,189,216,0.25)" }}>Aucun override</p>
           ) : (
-            <table className="w-full text-xs">
+            <div className="overflow-x-auto"><table className="w-full min-w-[480px] text-xs">
               <thead>
                 <tr style={{ color: K.muted, borderBottom: `1px solid ${K.border}` }}>
                   <th className="text-left py-2">Feature</th>
@@ -692,7 +692,7 @@ export default function TenantDetailPage() {
                   );
                 })}
               </tbody>
-            </table>
+            </table></div>
           )}
         </div>
       )}

@@ -176,6 +176,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [designPending,  setDesignPending]  = useState<number | null>(null);
   const [pastDueCount,   setPastDueCount]   = useState<number | null>(null);
   const [supportCount,   setSupportCount]   = useState<number | null>(null);
+  // Mobile : le menu latéral (224 px) laissait ~150 px au contenu sur un écran de 375 px.
+  // Sous md, il devient un tiroir ouvert par le bouton ☰ de la barre du haut.
+  const [menuOpen,       setMenuOpen]       = useState(false);
 
   useEffect(() => {
     supabase.auth.getUser().then(async ({ data: { user } }) => {
@@ -249,15 +252,45 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     );
   }
 
+  const current = nav.find((item) =>
+    item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href)
+  );
+
   return (
-    <div className="min-h-screen flex" style={{ background: "#071824", color: "#EEF2F5" }}>
-      {/* Sidebar */}
-      <aside className="w-56 shrink-0 flex flex-col" style={{ background: "#07222F", borderRight: "1px solid rgba(170,189,216,0.08)" }}>
+    <div className="min-h-screen md:flex" style={{ background: "#071824", color: "#EEF2F5" }}>
+      {/* Barre du haut — mobile uniquement */}
+      <header className="md:hidden sticky top-0 z-30 flex items-center gap-3 px-4 py-3"
+        style={{ background: "#07222F", borderBottom: "1px solid rgba(170,189,216,0.08)" }}>
+        <button onClick={() => setMenuOpen(true)} aria-label="Ouvrir le menu" aria-expanded={menuOpen}
+          className="w-9 h-9 -ml-1 flex items-center justify-center rounded-lg" style={{ color: "#AABDD8" }}>
+          <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+        <span className="text-sm font-bold tracking-wide" style={{ color: "#DDAA40" }}>Klientys</span>
+        <span className="text-sm truncate" style={{ color: "rgba(170,189,216,0.7)" }}>{current?.label ?? ""}</span>
+      </header>
+
+      {/* Voile derrière le tiroir — mobile */}
+      {menuOpen && (
+        <div className="md:hidden fixed inset-0 z-40" style={{ background: "rgba(0,0,0,0.6)" }}
+          onClick={() => setMenuOpen(false)} aria-hidden="true" />
+      )}
+
+      {/* Sidebar : tiroir sur mobile, colonne fixe à partir de md */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-64 overflow-y-auto transition-transform duration-200 md:static md:z-auto md:w-56 md:translate-x-0 md:overflow-visible shrink-0 flex flex-col ${menuOpen ? "translate-x-0" : "-translate-x-full"}`}
+        style={{ background: "#07222F", borderRight: "1px solid rgba(170,189,216,0.08)" }}>
 
         {/* Brand */}
         <div className="px-5 py-4" style={{ borderBottom: "1px solid rgba(170,189,216,0.08)" }}>
           <div className="flex items-center gap-2 mb-0.5">
             <span className="text-sm font-bold tracking-wide" style={{ color: "#DDAA40" }}>Klientys</span>
+            <button onClick={() => setMenuOpen(false)} aria-label="Fermer le menu"
+              className="md:hidden ml-auto w-8 h-8 flex items-center justify-center rounded-lg text-xl leading-none"
+              style={{ color: "rgba(170,189,216,0.6)" }}>
+              ×
+            </button>
           </div>
           <p className="text-[10px]" style={{ color: "rgba(170,189,216,0.45)", letterSpacing: "0.1em", textTransform: "uppercase" }}>
             {userLevel === "super_admin" ? "Admin panel" : "Support panel"}
@@ -285,7 +318,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               <Link
                 key={item.href}
                 href={item.href}
-                className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors"
+                onClick={() => setMenuOpen(false)}
+                className="flex items-center gap-2.5 px-3 py-2.5 md:py-2 rounded-lg text-sm transition-colors"
                 style={active ? {
                   background: "rgba(13,75,88,0.45)",
                   color: "#7DD8E8",
@@ -344,8 +378,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </div>
       </aside>
 
-      {/* Contenu */}
-      <main className="flex-1 overflow-y-auto">{children}</main>
+      {/* Contenu — min-w-0 : sans lui, un tableau large élargit la page au lieu de défiler */}
+      <main className="flex-1 min-w-0 overflow-y-auto">{children}</main>
     </div>
   );
 }

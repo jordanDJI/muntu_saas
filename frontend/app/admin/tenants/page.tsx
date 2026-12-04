@@ -117,7 +117,7 @@ export default function TenantsPage() {
   const totalPages = Math.ceil(total / 25);
 
   return (
-    <div className="p-8">
+    <div className="p-4 md:p-8">
       {/* Modal création */}
       {showCreate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(4,14,21,0.75)" }}>
@@ -229,15 +229,15 @@ export default function TenantsPage() {
       {error && <p className="text-sm mb-4" style={{ color: "#E06060" }}>{error}</p>}
 
       {/* Table */}
-      <div className="rounded-xl overflow-hidden" style={{ background: K.card, border: `1px solid ${K.border}` }}>
-        <table className="w-full text-sm">
+      <div className="rounded-xl overflow-x-auto" style={{ background: K.card, border: `1px solid ${K.border}` }}>
+        <table className="w-full md:min-w-[760px] text-sm">
           <thead>
             <tr className="text-xs" style={{ borderBottom: `1px solid ${K.border}`, color: K.muted }}>
               <th className="text-left px-4 py-3 font-medium">Tenant</th>
-              <th className="text-left px-4 py-3 font-medium">Email</th>
-              <th className="text-left px-4 py-3 font-medium">Secteur</th>
+              <th className="text-left px-4 py-3 font-medium hidden md:table-cell">Email</th>
+              <th className="text-left px-4 py-3 font-medium hidden md:table-cell">Secteur</th>
               <th className="text-left px-4 py-3 font-medium">Statut</th>
-              <th className="text-left px-4 py-3 font-medium">Créé</th>
+              <th className="text-left px-4 py-3 font-medium hidden md:table-cell">Créé</th>
               <th className="px-4 py-3" />
             </tr>
           </thead>
@@ -259,6 +259,7 @@ export default function TenantsPage() {
                   <td className="px-4 py-3">
                     <p className="font-medium" style={{ color: K.text }}>{t.name}</p>
                     <p className="text-xs font-mono" style={{ color: "rgba(170,189,216,0.35)" }}>{t.slug}</p>
+                    <p className="text-xs md:hidden mt-0.5 break-all" style={{ color: K.muted }}>{t.owner_email ?? ""}</p>
                     {t.contact_overage_since && (
                       <span className="inline-block mt-1 text-xs px-1.5 py-0.5 rounded"
                         style={{ background: "rgba(191,51,51,.15)", color: "#FC8181" }}
@@ -267,15 +268,15 @@ export default function TenantsPage() {
                       </span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-xs" style={{ color: K.muted }}>{t.owner_email ?? "—"}</td>
-                  <td className="px-4 py-3 text-sm" style={{ color: K.muted }}>{SECTORS[t.sector] ?? t.sector ?? "—"}</td>
+                  <td className="px-4 py-3 text-xs hidden md:table-cell" style={{ color: K.muted }}>{t.owner_email ?? "—"}</td>
+                  <td className="px-4 py-3 text-sm hidden md:table-cell" style={{ color: K.muted }}>{SECTORS[t.sector] ?? t.sector ?? "—"}</td>
                   <td className="px-4 py-3">
                     <span className="text-xs px-2 py-0.5 rounded-full"
                       style={{ background: badge.bg, color: badge.color, border: `1px solid ${badge.border}` }}>
                       {STATUS_LABEL[t.computed_status] ?? t.computed_status}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-xs" style={{ color: "rgba(170,189,216,0.35)" }}>
+                  <td className="px-4 py-3 text-xs hidden md:table-cell" style={{ color: "rgba(170,189,216,0.35)" }}>
                     {new Date(t.created_at).toLocaleDateString("fr-FR")}
                   </td>
                   <td className="px-4 py-3 text-right">

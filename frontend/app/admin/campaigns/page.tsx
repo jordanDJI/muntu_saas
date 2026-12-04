@@ -95,7 +95,7 @@ export default function AdminCampaigns() {
   );
 
   return (
-    <div className="p-6" style={{ color: "#EEF2F5" }}>
+    <div className="p-4 md:p-6" style={{ color: "#EEF2F5" }}>
 
       {/* Header */}
       <div className="mb-6">
@@ -168,7 +168,7 @@ export default function AdminCampaigns() {
       {/* Table */}
       <div style={{ background: "#0D1B25", border: "1px solid rgba(170,189,216,0.08)", borderRadius: 12, overflow: "hidden" }}>
         <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <table style={{ width: "100%", minWidth: "640px", borderCollapse: "collapse" }}>
             <thead>
               <tr style={{ borderBottom: "1px solid rgba(170,189,216,0.08)" }}>
                 {["Tenant", "Campagne", "Segment", "Envoyés", "Ouvertures", "Clics", "Désabos", "Date", "Statut"].map((h) => (

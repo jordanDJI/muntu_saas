@@ -345,6 +345,66 @@ async def save_letter_template(body: LetterTemplateIn, admin=Depends(get_current
     return await get_letter_template(admin)
 
 
+# ── Codes NAF suivis (system_config « prospect_naf_codes ») ───────────────────
+
+def _naf_state() -> tuple[dict[str, list[str]], bool]:
+    """(liste en vigueur, True si c'est une liste personnalisée valide)."""
+    saved = sirene.load_saved_naf()
+    if isinstance(saved, dict):
+        _, errors = sirene.validate_sector_naf(saved, set(sirene.naf_nomenclature()))
+        if not errors:
+            return sirene.saved_or_default(saved), True
+    return sirene.saved_or_default(None), False
+
+
+def _naf_payload(config: dict[str, list[str]], custom: bool) -> dict:
+    names = sirene.naf_nomenclature()
+    return {
+        "custom": custom,
+        "sectors": [
+            {"key": key, "codes": [{"code": c, "label": names.get(c, "")} for c in config.get(key, [])]}
+            for key in sirene.SECTOR_NAF
+        ],
+    }
+
+
+@router.get("/naf-codes")
+async def get_naf_codes(admin=Depends(support_or_above)):
+    return _naf_payload(*_naf_state())
+
+
+@router.get("/naf-nomenclature")
+async def get_naf_nomenclature(admin=Depends(support_or_above)):
+    """Les 732 sous-classes NAF rév. 2 (recherche côté navigateur)."""
+    return [{"code": c, "label": label} for c, label in sirene.naf_nomenclature().items()]
+
+
+class NafCodesIn(BaseModel):
+    sectors: dict[str, list[str]]
+
+
+@router.put("/naf-codes")
+async def save_naf_codes(body: NafCodesIn, admin=Depends(get_current_admin)):
+    clean, errors = sirene.validate_sector_naf(body.sectors, set(sirene.naf_nomenclature()))
+    if errors:
+        raise HTTPException(400, " ".join(errors[:5]))
+    if not any(clean.values()):
+        raise HTTPException(400, "Gardez au moins une activité : sinon l'import du lundi ne récupère plus rien.")
+    get_supabase_admin().table("system_config").upsert(
+        {"key": sirene.NAF_CONFIG_KEY, "value": clean}, on_conflict="key",
+    ).execute()
+    _log(admin, "acquisition_naf_codes", payload={k: len(v) for k, v in clean.items()})
+    return _naf_payload(clean, True)
+
+
+@router.delete("/naf-codes")
+async def reset_naf_codes(admin=Depends(get_current_admin)):
+    """Revient à la liste par défaut (SECTOR_NAF, dans le code)."""
+    get_supabase_admin().table("system_config").delete().eq("key", sirene.NAF_CONFIG_KEY).execute()
+    _log(admin, "acquisition_naf_codes_reset")
+    return _naf_payload(sirene.saved_or_default(None), False)
+
+
 class ImportIn(BaseModel):
     days: int = Field(8, ge=1, le=31)
 
@@ -415,15 +475,21 @@ async def export_leads(admin=Depends(get_current_admin)):
 # ── Parrainages ───────────────────────────────────────────────────────────────
 
 @router.get("/referrals")
-async def list_referrals(admin=Depends(support_or_above)):
-    rows = (
+async def list_referrals(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    admin=Depends(support_or_above),
+):
+    start = (page - 1) * page_size
+    res = (
         get_supabase_admin().table("referral")
         .select(
             "id, via, status, reward_status, reward_detail, created_at, converted_at, rewarded_at, "
-            "referrer:referrer_tenant_id(id, name, slug), referred:referred_tenant_id(id, name, slug)"
+            "referrer:referrer_tenant_id(id, name, slug), referred:referred_tenant_id(id, name, slug)",
+            count="exact",
         )
         .order("created_at", desc=True)
-        .limit(500)
-        .execute().data or []
+        .range(start, start + page_size - 1)
+        .execute()
     )
-    return rows
+    return {"items": res.data or [], "total": res.count or 0, "page": page, "page_size": page_size}

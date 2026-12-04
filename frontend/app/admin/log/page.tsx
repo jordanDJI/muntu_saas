@@ -61,7 +61,7 @@ export default function LogPage() {
   const totalPages = Math.ceil(total / 50);
 
   return (
-    <div className="p-8">
+    <div className="p-4 md:p-8">
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-xl font-semibold" style={{ color: K.text }}>Log des actions admin</h1>
@@ -89,8 +89,8 @@ export default function LogPage() {
 
       {error && <p className="text-sm mb-4" style={{ color: "#E06060" }}>{error}</p>}
 
-      <div className="rounded-xl overflow-hidden" style={{ background: K.card, border: `1px solid ${K.border}` }}>
-        <table className="w-full text-sm">
+      <div className="rounded-xl overflow-x-auto" style={{ background: K.card, border: `1px solid ${K.border}` }}>
+        <table className="w-full min-w-[640px] text-sm">
           <thead>
             <tr className="text-xs" style={{ borderBottom: `1px solid ${K.border}`, color: K.muted }}>
               <th className="text-left px-4 py-3 font-medium">Action</th>

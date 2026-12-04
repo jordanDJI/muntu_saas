@@ -62,6 +62,9 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
   return res.json();
 }
 
+export type NafCode = { code: string; label: string };
+export type NafConfig = { custom: boolean; sectors: { key: string; codes: NafCode[] }[] };
+
 export const api = {
   // Sites
   getSites: () => apiFetch<any[]>("/api/v1/sites/"),
@@ -102,6 +105,12 @@ export const api = {
     apiFetch<{ updated: number }>("/api/v1/admin/acquisition/prospects/bulk-status", {
       method: "POST", body: JSON.stringify({ ids, status, contacted_via }),
     }),
+  // Activités (codes NAF) suivies par l'import SIRENE — system_config « prospect_naf_codes »
+  adminGetNafCodes: () => apiFetch<NafConfig>("/api/v1/admin/acquisition/naf-codes"),
+  adminGetNafNomenclature: () => apiFetch<NafCode[]>("/api/v1/admin/acquisition/naf-nomenclature"),
+  adminSaveNafCodes: (sectors: Record<string, string[]>) =>
+    apiFetch<NafConfig>("/api/v1/admin/acquisition/naf-codes", { method: "PUT", body: JSON.stringify({ sectors }) }),
+  adminResetNafCodes: () => apiFetch<NafConfig>("/api/v1/admin/acquisition/naf-codes", { method: "DELETE" }),
   adminGetLetterTemplate: () => apiFetch<Record<string, string>>("/api/v1/admin/acquisition/letter-template"),
   adminSaveLetterTemplate: (body: Record<string, string>) =>
     apiFetch<Record<string, string>>("/api/v1/admin/acquisition/letter-template", { method: "PUT", body: JSON.stringify(body) }),
@@ -128,7 +137,8 @@ export const api = {
     apiFetch<any>("/api/v1/admin/acquisition/prospects/import", { method: "POST", body: JSON.stringify({ days }) }),
   adminMarketingLeads: (page = 1) =>
     apiFetch<{ items: any[]; total: number }>(`/api/v1/admin/acquisition/leads?page=${page}`),
-  adminReferrals: () => apiFetch<any[]>("/api/v1/admin/acquisition/referrals"),
+  adminReferrals: (page = 1) =>
+    apiFetch<{ items: any[]; total: number }>(`/api/v1/admin/acquisition/referrals?page=${page}`),
   /** Télécharge un export CSV authentifié (le navigateur ne peut pas poser l'en-tête Authorization sur un simple lien). */
   adminDownloadCsv: async (path: string, filename: string) => {
     const headers = await getAuthHeaders();

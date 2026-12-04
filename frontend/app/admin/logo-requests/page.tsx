@@ -78,7 +78,7 @@ export default function LogoRequestsAdminPage() {
   const filtered = filter === "all" ? requests : requests.filter(r => r.status === filter);
 
   return (
-    <div className="p-6 max-w-5xl mx-auto space-y-6">
+    <div className="p-4 md:p-6 max-w-5xl mx-auto space-y-6">
       {/* Header */}
       <div>
         <h1 className="text-xl font-bold" style={{ color: "#EEF2F5" }}>Demandes de logo</h1>

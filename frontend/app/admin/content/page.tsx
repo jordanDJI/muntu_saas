@@ -52,7 +52,9 @@ function defaultCommentary(title?: string, description?: string) {
   return [title?.trim(), description?.trim(), "À lire sur le blog Klientys :"].filter(Boolean).join("\n\n");
 }
 
-const LANG_LABELS: Record<string, string> = { fr: "🇫🇷 FR", en: "🇬🇧 EN", de: "🇩🇪 DE", nl: "🇳🇱 NL" };
+const POSTS_PER_PAGE = 20;
+
+const LANG_LABELS: Record<string, string> ={ fr: "🇫🇷 FR", en: "🇬🇧 EN", de: "🇩🇪 DE", nl: "🇳🇱 NL" };
 
 type Testimonial = {
   id: string; name: string; role?: string; text: string;
@@ -103,6 +105,10 @@ export default function ContentPage() {
 
   // ── Blog state ──
   const [posts, setPosts] = useState<BlogPost[]>([]);
+  const [postTotal, setPostTotal] = useState(0);
+  const [postPage, setPostPage] = useState(1);
+  const [postStatus, setPostStatus] = useState<"" | "draft" | "published">("");
+  const [postQuery, setPostQuery] = useState("");
   const [editPost, setEditPost] = useState<Partial<BlogPost> | null>(null);
   const [previewHtml, setPreviewHtml] = useState(false);
   const [originalStatus, setOriginalStatus] = useState<string | null>(null);
@@ -121,9 +127,18 @@ export default function ContentPage() {
     setToast(msg); setToastOk(ok); setTimeout(() => setToast(""), 3000);
   };
 
+  // Pagination (20 par page, sans body_html) : l'agent ajoute des articles chaque semaine,
+  // tout charger d'un coup — corps HTML compris — finissait par alourdir la page.
   const loadPosts = useCallback(async () => {
-    try { setPosts(await adminFetch("/api/v1/admin/content/blog")); } catch {}
-  }, []);
+    try {
+      const qs = new URLSearchParams({ page: String(postPage), page_size: String(POSTS_PER_PAGE) });
+      if (postStatus) qs.set("status", postStatus);
+      if (postQuery.trim()) qs.set("q", postQuery.trim());
+      const res = await adminFetch<{ items: BlogPost[]; total: number }>(`/api/v1/admin/content/blog?${qs.toString()}`);
+      setPosts(res.items);
+      setPostTotal(res.total);
+    } catch {}
+  }, [postPage, postStatus, postQuery]);
 
   const loadTestis = useCallback(async () => {
     try { setTestis(await adminFetch("/api/v1/admin/content/testimonials")); } catch {}
@@ -133,7 +148,40 @@ export default function ContentPage() {
     try { setLi(await adminFetch<LinkedInStatus>("/api/v1/admin/linkedin/status")); } catch { setLi(null); }
   }, []);
 
-  useEffect(() => { loadPosts(); loadTestis(); loadLinkedIn(); }, [loadPosts, loadTestis, loadLinkedIn]);
+  useEffect(() => { loadTestis(); loadLinkedIn(); }, [loadTestis, loadLinkedIn]);
+
+  // Articles : recharge à chaque page / filtre ; la recherche texte attend la fin de la frappe.
+  useEffect(() => {
+    const id = setTimeout(loadPosts, 250);
+    return () => clearTimeout(id);
+  }, [loadPosts]);
+
+  const postPages = Math.max(1, Math.ceil(postTotal / POSTS_PER_PAGE));
+
+  // Actions d'un article : dans la dernière colonne sur ordinateur, sous le titre sur mobile.
+  const postActions = (p: BlogPost) => (
+    <>
+      {(p.lang ?? "fr") === "fr" && p.status === "published" && (
+        <button onClick={() => translatePost(p.id)} disabled={busy}
+          className="text-xs" style={{ color: K.gold }} title="Génère des brouillons EN/DE/NL via Gemini">
+          🌐 Traduire
+        </button>
+      )}
+      {(p.lang ?? "fr") === "fr" && p.status === "published" && (
+        p.linkedin_post_urn ? (
+          <a href={linkedinPostUrl(p.linkedin_post_urn)} target="_blank" rel="noopener noreferrer"
+            className="text-xs" style={{ color: K.success }} title="Voir le post sur LinkedIn">in ✓</a>
+        ) : liReady && (
+          <button onClick={() => setShareModal({ post: p, text: defaultCommentary(p.title, p.description) })}
+            disabled={busy} className="text-xs" style={{ color: "#4C9BE8" }} title="Partager sur la page LinkedIn">
+            in Partager
+          </button>
+        )
+      )}
+      <button onClick={() => editExisting(p.id)} className="text-xs" style={{ color: K.tealXL }}>Éditer</button>
+      <button onClick={() => deletePost(p.id)} disabled={busy} className="text-xs" style={{ color: K.danger }}>Supprimer</button>
+    </>
+  );
 
   // Retour de l'autorisation LinkedIn (?linkedin=connected|error)
   useEffect(() => {
@@ -183,6 +231,14 @@ export default function ContentPage() {
     setOriginalStatus(p.id ? p.status ?? null : null);
     setShareChecked(true);
     setShareText(null);
+  };
+
+  /** La liste ne porte pas le corps HTML : on charge l'article complet avant d'éditer,
+   *  sinon « Mettre à jour » enregistrerait un corps vide. */
+  const editExisting = async (id: string) => {
+    try {
+      openEditor(await adminFetch<BlogPost>(`/api/v1/admin/content/blog/${id}`));
+    } catch (e: any) { showToast(`Erreur : ${e.message}`, false); }
   };
 
   // La case n'apparaît qu'à la première publication d'un article français jamais partagé.
@@ -273,7 +329,7 @@ export default function ContentPage() {
   };
 
   return (
-    <div className="p-8 max-w-6xl">
+    <div className="p-4 md:p-8 max-w-6xl">
       {/* Toast */}
       {toast && (
         <div className="fixed top-4 right-4 z-50 text-sm px-4 py-2 rounded-lg shadow-lg"
@@ -293,7 +349,7 @@ export default function ContentPage() {
           <button key={t} onClick={() => setTab(t)}
             className="px-4 py-1.5 text-xs rounded-md transition-colors capitalize"
             style={tab === t ? { background: "rgba(13,75,88,0.35)", color: "#7DD8E8" } : { color: K.muted }}>
-            {t === "blog" ? `Blog (${posts.length})` : `Témoignages (${testis.length})`}
+            {t === "blog" ? `Blog (${postTotal})` : `Témoignages (${testis.length})`}
           </button>
         ))}
       </div>
@@ -352,17 +408,31 @@ export default function ContentPage() {
                 + Nouvel article
               </button>
             </div>
-            <div className="rounded-xl overflow-hidden" style={{ background: K.card, border: `1px solid ${K.border}` }}>
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              {([["", "Tous"], ["draft", "Brouillons"], ["published", "Publiés"]] as const).map(([value, label]) => (
+                <button key={value} onClick={() => { setPostStatus(value); setPostPage(1); }}
+                  className="px-3 py-1 rounded-full text-xs"
+                  style={postStatus === value
+                    ? { background: "rgba(13,75,88,0.45)", color: "#7DD8E8", border: `1px solid ${K.tealL}` }
+                    : { color: K.muted, border: `1px solid ${K.border}` }}>
+                  {label}
+                </button>
+              ))}
+              <input {...inp} value={postQuery} placeholder="Titre ou slug…"
+                onChange={(e) => { setPostQuery(e.target.value); setPostPage(1); }}
+                className={`${inp.className} flex-1 min-w-[140px]`} />
+            </div>
+            <div className="rounded-xl overflow-x-auto" style={{ background: K.card, border: `1px solid ${K.border}` }}>
               {posts.length === 0 ? (
                 <p className="p-8 text-center text-sm" style={{ color: "rgba(170,189,216,0.25)" }}>Aucun article</p>
               ) : (
-                <table className="w-full text-sm">
+                <table className="w-full sm:min-w-[520px] text-sm">
                   <thead>
                     <tr className="text-xs" style={{ borderBottom: `1px solid ${K.border}`, color: K.muted }}>
                       <th className="text-left px-4 py-3 font-medium">Titre</th>
                       <th className="text-left px-4 py-3 font-medium hidden sm:table-cell">Catégorie</th>
                       <th className="text-left px-4 py-3 font-medium">Statut</th>
-                      <th className="px-4 py-3" />
+                      <th className="px-4 py-3 hidden sm:table-cell" />
                     </tr>
                   </thead>
                   <tbody>
@@ -376,6 +446,8 @@ export default function ContentPage() {
                               <p className="text-xs font-medium" style={{ color: K.text }}>{p.title}</p>
                             </div>
                             <p className="text-[10px] font-mono mt-0.5" style={{ color: "rgba(170,189,216,0.3)" }}>{p.slug}</p>
+                            {/* Mobile : actions sous le titre (la colonne d'actions sortait de l'écran) */}
+                            <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 sm:hidden">{postActions(p)}</div>
                           </td>
                           <td className="px-4 py-3 text-xs hidden sm:table-cell" style={{ color: K.muted }}>{p.category ?? "—"}</td>
                           <td className="px-4 py-3">
@@ -383,30 +455,8 @@ export default function ContentPage() {
                               {p.status === "published" ? "Publié" : "Brouillon"}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-right">
-                            <div className="flex items-center gap-3 justify-end">
-                              {(p.lang ?? "fr") === "fr" && p.status === "published" && (
-                                <button onClick={() => translatePost(p.id)} disabled={busy}
-                                  className="text-xs" style={{ color: K.gold }} title="Génère des brouillons EN/DE/NL via Gemini">
-                                  🌐 Traduire
-                                </button>
-                              )}
-                              {(p.lang ?? "fr") === "fr" && p.status === "published" && (
-                                p.linkedin_post_urn ? (
-                                  <a href={linkedinPostUrl(p.linkedin_post_urn)} target="_blank" rel="noopener noreferrer"
-                                    className="text-xs" style={{ color: K.success }} title="Voir le post sur LinkedIn">in ✓</a>
-                                ) : liReady && (
-                                  <button onClick={() => setShareModal({ post: p, text: defaultCommentary(p.title, p.description) })}
-                                    disabled={busy} className="text-xs" style={{ color: "#4C9BE8" }} title="Partager sur la page LinkedIn">
-                                    in Partager
-                                  </button>
-                                )
-                              )}
-                              <button onClick={() => openEditor({ ...p })}
-                                className="text-xs" style={{ color: K.tealXL }}>Éditer</button>
-                              <button onClick={() => deletePost(p.id)} disabled={busy}
-                                className="text-xs" style={{ color: K.danger }}>Supprimer</button>
-                            </div>
+                          <td className="px-4 py-3 text-right hidden sm:table-cell">
+                            <div className="flex items-center gap-3 justify-end whitespace-nowrap">{postActions(p)}</div>
                           </td>
                         </tr>
                       );
@@ -415,6 +465,15 @@ export default function ContentPage() {
                 </table>
               )}
             </div>
+            {postPages > 1 && (
+              <div className="flex items-center justify-center gap-3 mt-3 text-xs" style={{ color: K.muted }}>
+                <button disabled={postPage <= 1} onClick={() => setPostPage((p) => p - 1)}
+                  className="px-3 py-1 rounded-lg disabled:opacity-30" style={{ border: `1px solid ${K.border}` }}>←</button>
+                <span>Page {postPage} / {postPages} · {postTotal} article(s)</span>
+                <button disabled={postPage >= postPages} onClick={() => setPostPage((p) => p + 1)}
+                  className="px-3 py-1 rounded-lg disabled:opacity-30" style={{ border: `1px solid ${K.border}` }}>→</button>
+              </div>
+            )}
           </div>
 
           {/* Formulaire */}

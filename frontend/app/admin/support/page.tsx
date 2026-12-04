@@ -415,7 +415,7 @@ function AccountsTab() {
         ) : accounts.length === 0 ? (
           <p className="text-center py-12 text-sm" style={{ color: "rgba(170,189,216,0.3)" }}>Aucun compte support créé</p>
         ) : (
-          <table className="w-full text-sm">
+          <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-sm">
             <thead>
               <tr style={{ borderBottom: `1px solid ${K.border}` }}>
                 {["Email", "Rôle", "Créé le", "Dernière connexion", ""].map(h => (
@@ -459,7 +459,7 @@ function AccountsTab() {
                 );
               })}
             </tbody>
-          </table>
+          </table></div>
         )}
       </div>
 
@@ -515,7 +515,7 @@ function SupportPageContent() {
   ] as const;
 
   return (
-    <div className="p-6 max-w-6xl">
+    <div className="p-4 md:p-6 max-w-6xl">
       <div className="mb-6">
         <h1 className="text-xl font-bold mb-1" style={{ color: K.text }}>Support</h1>
         <p className="text-sm" style={{ color: K.muted }}>Tickets des tenants et gestion des comptes support interne.</p>

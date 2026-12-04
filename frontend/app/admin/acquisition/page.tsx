@@ -1,7 +1,7 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { api } from "../../../lib/api";
+import { api, type NafCode, type NafConfig } from "../../../lib/api";
 
 // Panel admin — Acquisition (migration 086) : entreprises nouvellement
 // immatriculées (SIRENE), leads de l'outil « demande locale », parrainages.
@@ -74,7 +74,7 @@ export default function AcquisitionPage() {
   ] : [];
 
   return (
-    <div style={{ padding: "32px", maxWidth: "1100px" }}>
+    <div className="p-4 md:p-8" style={{ maxWidth: "1100px" }}>
       <div style={{ marginBottom: "24px" }}>
         <h1 style={{ fontSize: "22px", fontWeight: 700, color: C.text, marginBottom: "4px" }}>Acquisition</h1>
         <p style={{ fontSize: "13px", color: C.muted, margin: 0 }}>
@@ -95,11 +95,11 @@ export default function AcquisitionPage() {
       )}
       {summary && summary.referrals.rewarded_failed > 0 && (
         <div style={{ background: "rgba(248,113,113,0.08)", border: "1px solid rgba(248,113,113,0.3)", borderRadius: "12px", padding: "12px 20px", marginBottom: "20px", color: C.red, fontSize: "13px" }}>
-          {summary.referrals.rewarded_failed} récompense(s) de parrainage en échec : voir l&apos;onglet Parrainages.
+          {`${summary.referrals.rewarded_failed} récompense(s) de parrainage en échec : voir l'onglet Parrainages.`}
         </div>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "12px", marginBottom: "24px" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "10px", marginBottom: "24px" }}>
         {cards.map((c) => (
           <div key={c.label} style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: "12px", padding: "14px 18px" }}>
             <p style={{ fontSize: "24px", fontWeight: 700, color: c.color, margin: 0 }}>{c.value}</p>
@@ -149,6 +149,7 @@ function ProspectsTab({ onChange, inseeConfigured }: { onChange: () => void; ins
   const [editingContact, setEditingContact] = useState<string | null>(null);
   const [contactDraft, setContactDraft] = useState({ contact_phone: "", contact_email: "", contact_website: "" });
   const [showTemplate, setShowTemplate] = useState(false);
+  const [showNaf, setShowNaf] = useState(false);
   const PAGE_SIZE = 50;
 
   const toggle = (id: string) => setSelected((s) => {
@@ -288,15 +289,19 @@ function ProspectsTab({ onChange, inseeConfigured }: { onChange: () => void; ins
         <button onClick={() => setShowTemplate((v) => !v)} style={{ ...pill("#2A8FA5", showTemplate), padding: "7px 14px", fontSize: "12px" }}>
           ✉ Modèle de courrier
         </button>
+        <button onClick={() => setShowNaf((v) => !v)} style={{ ...pill("#2A8FA5", showNaf), padding: "7px 14px", fontSize: "12px" }}>
+          ⚙ Métiers suivis
+        </button>
       </div>
 
       {showTemplate && <LetterTemplatePanel onError={setError} />}
+      {showNaf && <NafCodesPanel onError={setError} />}
 
       {notice && <p style={{ color: C.gold, fontSize: "13px", margin: "0 0 12px" }}>{notice}</p>}
       {error && <p style={{ color: C.red, fontSize: "13px", margin: "0 0 12px" }}>{error}</p>}
 
       <p style={{ fontSize: "12px", color: C.faint, margin: "0 0 10px" }}>
-        {data.total} entreprise(s). Source : base SIRENE de l&apos;INSEE (établissements diffusibles uniquement).
+        {`${data.total} entreprise(s). Source : base SIRENE de l'INSEE (établissements diffusibles uniquement). `}
         Au premier contact, indiquez d&apos;où viennent les coordonnées et comment s&apos;opposer à la prospection
         (le pied de chaque courrier le fait).
       </p>
@@ -506,6 +511,172 @@ function LetterTemplatePanel({ onError }: { onError: (msg: string) => void }) {
   );
 }
 
+// ── Activités suivies (codes NAF) ─────────────────────────────────────────────
+
+const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+function NafCodesPanel({ onError }: { onError: (msg: string) => void }) {
+  // secteur → codes, dans l'ordre affiché
+  const [sectors, setSectors] = useState<Record<string, string[]> | null>(null);
+  const [order, setOrder] = useState<string[]>([]);
+  const [custom, setCustom] = useState(false);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [nomenclature, setNomenclature] = useState<NafCode[]>([]);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [search, setSearch] = useState<{ sector: string; q: string }>({ sector: "", q: "" });
+
+  const apply = useCallback((cfg: NafConfig) => {
+    setOrder(cfg.sectors.map((s) => s.key));
+    setSectors(Object.fromEntries(cfg.sectors.map((s) => [s.key, s.codes.map((c) => c.code)])));
+    setNames((n) => ({ ...n, ...Object.fromEntries(cfg.sectors.flatMap((s) => s.codes.map((c) => [c.code, c.label]))) }));
+    setCustom(cfg.custom);
+    setDirty(false);
+  }, []);
+
+  useEffect(() => {
+    api.adminGetNafCodes().then(apply).catch((e) => onError(e.message));
+    api.adminGetNafNomenclature().then((list) => {
+      setNomenclature(list);
+      setNames((n) => ({ ...Object.fromEntries(list.map((c) => [c.code, c.label])), ...n }));
+    }).catch((e) => onError(e.message));
+  }, [onError, apply]);
+
+  // code → secteur qui le suit (un code n'appartient qu'à un secteur)
+  const owner = useMemo(() => {
+    const map: Record<string, string> = {};
+    Object.entries(sectors ?? {}).forEach(([key, codes]) => codes.forEach((c) => { map[c] = key; }));
+    return map;
+  }, [sectors]);
+
+  const results = useMemo(() => {
+    const q = fold(search.q.trim());
+    if (q.length < 2) return [];
+    const compact = q.replace(/[.\s]/g, "");
+    return nomenclature
+      .filter((c) => owner[c.code] !== search.sector)
+      .filter((c) => fold(c.label).includes(q) || c.code.replace(".", "").toLowerCase().startsWith(compact))
+      .slice(0, 8);
+  }, [search, nomenclature, owner]);
+
+  const add = (sector: string, code: string) => {
+    if (!sectors) return;
+    const from = owner[code];
+    const next = { ...sectors };
+    if (from) next[from] = next[from].filter((c) => c !== code); // déplacé depuis un autre secteur
+    next[sector] = [...next[sector], code];
+    setSectors(next);
+    setDirty(true);
+    setSearch({ sector: "", q: "" });
+  };
+
+  const remove = (sector: string, code: string) => {
+    if (!sectors) return;
+    setSectors({ ...sectors, [sector]: sectors[sector].filter((c) => c !== code) });
+    setDirty(true);
+  };
+
+  const save = async () => {
+    if (!sectors) return;
+    setSaving(true);
+    try {
+      apply(await api.adminSaveNafCodes(sectors));
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (e: any) { onError(e.message); }
+    finally { setSaving(false); }
+  };
+
+  const reset = async () => {
+    if (!confirm("Revenir à la liste d'activités par défaut ? Vos ajouts et retraits seront perdus.")) return;
+    setSaving(true);
+    try { apply(await api.adminResetNafCodes()); }
+    catch (e: any) { onError(e.message); }
+    finally { setSaving(false); }
+  };
+
+  if (!sectors) return <p style={{ color: C.faint, fontSize: "13px" }}>Chargement des activités…</p>;
+  const total = Object.values(sectors).reduce((n, codes) => n + codes.length, 0);
+
+  return (
+    <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: "12px", padding: "16px 18px", marginBottom: "16px" }}>
+      <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginBottom: "8px" }}>
+        <span style={{ fontSize: "13px", fontWeight: 600, color: C.text }}>{total} activité(s) suivie(s)</span>
+        <span style={pill(custom ? C.gold : C.teal)}>{custom ? "Liste personnalisée" : "Liste par défaut"}</span>
+      </div>
+      <p style={{ margin: "0 0 14px", fontSize: "12px", color: C.muted, lineHeight: 1.5 }}>
+        L&apos;import du lundi récupère les entreprises créées dont l&apos;activité principale (code NAF) figure ici.
+        Les entreprises déjà importées gardent leur secteur. Pour tester une modification : enregistrer, puis
+        « Importer maintenant ».
+      </p>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
+        {order.map((key) => (
+          <div key={key} style={{ border: `1px solid ${C.border}`, borderRadius: "10px", padding: "12px", minWidth: 0 }}>
+            <p style={{ margin: "0 0 8px", fontSize: "13px", fontWeight: 600, color: C.text }}>
+              {SECTORS[key] ?? key} <span style={{ color: C.faint, fontWeight: 400 }}>· {sectors[key].length}</span>
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginBottom: "8px" }}>
+              {sectors[key].length === 0 && (
+                <span style={{ fontSize: "11px", color: C.faint }}>Aucune activité : ce secteur n&apos;est plus importé.</span>
+              )}
+              {sectors[key].map((code) => (
+                <div key={code} style={{ display: "flex", alignItems: "flex-start", gap: "6px", fontSize: "12px", color: C.text }}>
+                  <code style={{ color: C.gold, flexShrink: 0 }}>{code}</code>
+                  <span style={{ flex: 1, minWidth: 0, color: C.muted }}>{names[code] ?? ""}</span>
+                  <button onClick={() => remove(key, code)} aria-label={`Retirer ${code}`} title="Retirer"
+                    style={{ background: "none", border: "none", color: C.faint, cursor: "pointer", fontSize: "16px", lineHeight: 1, padding: "2px 6px", margin: "-2px -6px 0 0", flexShrink: 0 }}>
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+            <input
+              value={search.sector === key ? search.q : ""}
+              onChange={(e) => setSearch({ sector: key, q: e.target.value })}
+              placeholder="Ajouter : métier ou code (ex. fleuriste, 47.76Z)"
+              style={{ ...inputStyle, width: "100%", boxSizing: "border-box", fontSize: "12px" }}
+            />
+            {search.sector === key && search.q.trim().length >= 2 && (
+              <div style={{ marginTop: "6px", display: "flex", flexDirection: "column", gap: "2px" }}>
+                {results.length === 0 && (
+                  <span style={{ fontSize: "11px", color: C.faint }}>
+                    {nomenclature.length ? "Aucune activité trouvée." : "Chargement de la nomenclature…"}
+                  </span>
+                )}
+                {results.map((c) => (
+                  <button key={c.code} onClick={() => add(key, c.code)} style={{
+                    textAlign: "left", background: "rgba(170,189,216,0.05)", border: `1px solid ${C.border}`,
+                    borderRadius: "6px", padding: "5px 8px", cursor: "pointer", fontSize: "12px", color: C.text,
+                  }}>
+                    <code style={{ color: C.gold }}>{c.code}</code> {c.label}
+                    {owner[c.code] && (
+                      <span style={{ color: C.faint }}> · déplacer depuis {SECTORS[owner[c.code]] ?? owner[c.code]}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", marginTop: "14px" }}>
+        <button onClick={save} disabled={saving || !dirty} style={{ ...pill(C.teal, dirty), padding: "7px 16px", opacity: saving ? 0.6 : 1 }}>
+          {saving ? "Enregistrement…" : saved ? "Enregistré ✓" : "Enregistrer la liste"}
+        </button>
+        {custom && (
+          <button onClick={reset} disabled={saving} style={{ ...pill("#AABDD8"), padding: "7px 16px" }}>
+            Revenir à la liste par défaut
+          </button>
+        )}
+        {dirty && <span style={{ fontSize: "11px", color: C.gold }}>Modifications non enregistrées</span>}
+      </div>
+    </div>
+  );
+}
+
 // ── Leads de l'outil gratuit ──────────────────────────────────────────────────
 
 function LeadsTab() {
@@ -539,7 +710,7 @@ function LeadsTab() {
         </div>
       ) : (
         <div style={{ overflowX: "auto", background: C.card, border: `1px solid ${C.border}`, borderRadius: "12px" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px", color: C.text }}>
+          <table style={{ width: "100%", minWidth: "720px", borderCollapse: "collapse", fontSize: "13px", color: C.text }}>
             <thead>
               <tr style={{ textAlign: "left", color: C.muted, fontSize: "11px", textTransform: "uppercase", letterSpacing: ".05em" }}>
                 {["Date", "Email", "Activité", "Région", "Indice régional", "Consentement", "Inscrit"].map((h) => (
@@ -586,12 +757,26 @@ function LeadsTab() {
 
 function ReferralsTab() {
   const [rows, setRows] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api.adminReferrals().then(setRows).catch((e) => setError(e.message)).finally(() => setLoading(false));
-  }, []);
+    api.adminReferrals(page)
+      .then((d) => { setRows(d.items); setTotal(d.total); })
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, [page]);
+
+  const pages = Math.max(1, Math.ceil(total / 50));
+  const pager = pages > 1 && (
+    <div style={{ display: "flex", gap: "8px", alignItems: "center", justifyContent: "center", marginTop: "16px" }}>
+      <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)} style={{ ...pill(C.teal, page > 1), padding: "6px 14px" }}>←</button>
+      <span style={{ fontSize: "12px", color: C.muted }}>Page {page} / {pages}</span>
+      <button disabled={page >= pages} onClick={() => setPage((p) => p + 1)} style={{ ...pill(C.teal, page < pages), padding: "6px 14px" }}>→</button>
+    </div>
+  );
 
   if (loading) return <p style={{ color: C.faint, fontSize: "13px" }}>Chargement…</p>;
   if (error) return <p style={{ color: C.red, fontSize: "13px" }}>{error}</p>;
@@ -623,6 +808,7 @@ function ReferralsTab() {
           </span>
         </div>
       ))}
+      {pager}
     </div>
   );
 }

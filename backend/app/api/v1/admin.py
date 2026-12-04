@@ -1,6 +1,7 @@
 import asyncio
 import logging
-from typing import Any, Dict, Optional
+import re
+from typing import Any, Dict, Literal, Optional
 from datetime import date, datetime, timedelta, timezone
 import stripe as stripe_lib
 
@@ -2376,24 +2377,53 @@ class BlogPostIn(BaseModel):
     lang:            str = "fr"
 
 
+_BLOG_LIST_COLUMNS = ("id, slug, title, description, category, metier, status, published_at, "
+                      "reading_minutes, lang, translation_group_id, translated_from, updated_at")
+_BLOG_LINKEDIN_COLUMNS = ", linkedin_post_urn, linkedin_shared_at"  # migration 087
+
+
 @router.get("/content/blog")
-async def admin_list_blog(admin=Depends(viewer_or_above)):
-    # NB: body_html, description et metier sont inclus car ce endpoint alimente aussi
-    # le formulaire d'édition (page /admin/content) — les en exclure ferait apparaître
-    # les brouillons/articles comme vides à l'édition et risquerait d'écraser leur
-    # contenu réel en base sur un simple "Mettre à jour" sans modification.
-    columns = ("id, slug, title, description, category, metier, status, published_at, "
-               "reading_minutes, body_html, lang, translation_group_id, translated_from, updated_at")
-    query = lambda cols: (  # noqa: E731
-        get_supabase_admin().table("blog_post").select(cols)
-        .order("created_at", desc=True).execute().data or []
-    )
+async def admin_list_blog(
+    page: Optional[int] = Query(None, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    status: Optional[Literal["draft", "published"]] = None,
+    q: Optional[str] = Query(None, max_length=80),
+    admin=Depends(viewer_or_above),
+):
+    """
+    Avec `page` : une page d'articles **sans** body_html → `{ items, total, page, page_size }`.
+    Le formulaire d'édition charge l'article complet par GET /content/blog/{id}.
+    Sans `page` : ancienne réponse (liste complète, body_html compris), gardée pour compatibilité.
+    """
+    sb = get_supabase_admin()
+    if page is None:
+        columns = _BLOG_LIST_COLUMNS + ", body_html"
+        query = lambda cols: (  # noqa: E731
+            sb.table("blog_post").select(cols).order("created_at", desc=True).execute().data or []
+        )
+        try:
+            return query(columns + _BLOG_LINKEDIN_COLUMNS)
+        except Exception as exc:
+            logger.warning("blog_post : colonnes LinkedIn absentes (migration 087 ?) : %s", exc)
+            return query(columns)
+
+    start = (page - 1) * page_size
+
+    def run(cols: str):
+        query = sb.table("blog_post").select(cols, count="exact")
+        if status:
+            query = query.eq("status", status)
+        term = re.sub(r"[,()*%\\:]", " ", q or "").strip()
+        if term:
+            query = query.or_(f"title.ilike.*{term}*,slug.ilike.*{term}*")
+        return query.order("created_at", desc=True).range(start, start + page_size - 1).execute()
+
     try:
-        # Partage LinkedIn (migration 087).
-        return query(columns + ", linkedin_post_urn, linkedin_shared_at")
+        res = run(_BLOG_LIST_COLUMNS + _BLOG_LINKEDIN_COLUMNS)
     except Exception as exc:
         logger.warning("blog_post : colonnes LinkedIn absentes (migration 087 ?) : %s", exc)
-        return query(columns)
+        res = run(_BLOG_LIST_COLUMNS)
+    return {"items": res.data or [], "total": res.count or 0, "page": page, "page_size": page_size}
 
 
 def _check_content_agent_secret(secret: str):
@@ -2421,6 +2451,16 @@ async def agent_list_blog(request: Request, x_content_agent_secret: str = Header
         .execute().data or []
     )
     return rows
+
+
+# Déclarée APRÈS /content/blog/agent-list : sinon « agent-list » serait pris pour un id.
+@router.get("/content/blog/{post_id}")
+async def admin_get_blog(post_id: str, admin=Depends(viewer_or_above)):
+    """Article complet (body_html compris), pour le formulaire d'édition."""
+    rows = get_supabase_admin().table("blog_post").select("*").eq("id", post_id).limit(1).execute().data
+    if not rows:
+        raise HTTPException(404, "Article introuvable")
+    return rows[0]
 
 
 class BlogProposeIn(BaseModel):
