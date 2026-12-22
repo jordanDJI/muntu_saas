@@ -90,14 +90,17 @@ export default function LandingPage() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  // Relancé quand les témoignages arrivent de l'API : ils remplacent les cartes
+  // par défaut (clés différentes, donc nouveaux éléments) qui, sans ça, ne
+  // seraient jamais observées et resteraient à opacity 0.
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("on"); observer.unobserve(e.target); } }),
       { threshold: 0.12 }
     );
-    document.querySelectorAll("[data-r]").forEach((el) => observer.observe(el));
+    document.querySelectorAll("[data-r]:not(.on)").forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, []);
+  }, [testimonials]);
 
   useEffect(() => {
     const barsEl = document.getElementById("hero-bars");
@@ -416,7 +419,7 @@ export default function LandingPage() {
                 <p className="l-testi-text">&quot;{testi.text}&quot;</p>
                 <div className="l-testi-author">
                   <div className="l-testi-avatar" style={{ background: testi.bg_color, color: testi.text_color }}>
-                    {testi.initials ?? testi.name.slice(0, 2).toUpperCase()}
+                    {testi.initials || testi.name.slice(0, 2).toUpperCase()}
                   </div>
                   <div>
                     <div className="l-testi-name">{testi.name}</div>
