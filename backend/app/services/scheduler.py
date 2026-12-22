@@ -589,6 +589,18 @@ async def lookup_prospect_contacts() -> None:
         logger.error("Recherche de coordonnées planifiée échouée : %s", exc, exc_info=True)
 
 
+async def publish_scheduled_blog_posts() -> None:
+    """Met en ligne les articles du blog programmés arrivés à échéance (migration 090)."""
+    from app.services import blog_schedule
+
+    try:
+        done = await blog_schedule.publish_due_posts()
+        if done:
+            logger.info("Blog : %d article(s) programmé(s) mis en ligne", done)
+    except Exception as exc:
+        logger.error("Publication programmée du blog échouée : %s", exc, exc_info=True)
+
+
 async def check_linkedin_connection() -> None:
     """Rafraîchit le jeton LinkedIn si possible, sinon alerte l'opérateur 7 jours avant l'expiration."""
     from app.core.urls import default_frontend
@@ -754,6 +766,13 @@ def start_scheduler() -> None:
         hour=7,
         minute=0,
         id="prospect_contact_lookup",
+        replace_existing=True,
+    )
+    # Articles du blog programmés : toutes les 5 min (mise en ligne + partage LinkedIn)
+    scheduler.add_job(
+        _single_instance("blog_scheduled_publish", 4 * 60)(publish_scheduled_blog_posts),
+        IntervalTrigger(minutes=5),
+        id="blog_scheduled_publish",
         replace_existing=True,
     )
     # Connexion LinkedIn (partage du blog) : chaque jour à 9h15

@@ -2537,3 +2537,31 @@ def send_linkedin_expiry_admin(days_left: int, reconnect_url: str) -> None:
         </div>
         """,
     })
+
+
+def send_scheduled_share_failed_admin(title: str, reason: str, content_url: str) -> None:
+    """Prévient l'opérateur qu'un article programmé est en ligne mais que son partage
+    LinkedIn a échoué (migration 090) : sans cela, l'échec n'apparaissait que dans la liste."""
+    from html import escape
+    resend.Emails.send({
+        "from": f"{settings.email_from_name} <{settings.email_from}>",
+        "to": [settings.email_from],
+        "subject": "[Klientys] Article publié, mais le partage LinkedIn a échoué",
+        "html": f"""
+        <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:32px 24px;background:#fff">
+          <h2 style="color:#07222F;margin-bottom:8px">Partage LinkedIn programmé non publié</h2>
+          <p style="color:#374151;font-size:14px;line-height:1.6">
+            L'article <strong>{escape(title)}</strong> est bien en ligne sur le blog, mais son partage
+            sur la page LinkedIn a échoué :
+          </p>
+          <p style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:12px 16px;
+                    color:#991b1b;font-size:13px">{escape(reason)}</p>
+          <p style="color:#374151;font-size:14px;line-height:1.6">
+            Le texte prévu est conservé : partagez l'article avec le bouton « in Partager » de la liste.
+          </p>
+          <div style="margin-top:24px">
+            <a href="{content_url}" style="{_BTN}">Ouvrir la page Contenu</a>
+          </div>
+        </div>
+        """,
+    })

@@ -4,9 +4,10 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { supabase } from "../lib/api";
-import { LangSelector, useLanguage } from "../contexts/LanguageContext";
+import { LangSelector, useLanguage, type Lang } from "../contexts/LanguageContext";
 import CookieBanner from "../components/CookieBanner";
 import { serializeJsonLd } from "../lib/jsonLd";
+import { getLang, translations } from "../lib/i18n";
 
 const FAQ_KEYS = [
   ["lp_faq1_q", "lp_faq1_a"],
@@ -21,11 +22,28 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 type Testimonial = { id: string; name: string; role?: string; text: string; initials?: string; bg_color: string; text_color: string; sort_order: number };
 
-const DEFAULT_TESTIMONIALS: Testimonial[] = [
-  { id: "1", name: "Josiane Yollande", role: "Infirmière libérale, Bruxelles",  text: "Mes patients réservent maintenant directement en ligne. Plus d'appels le soir — mon agenda est toujours plein et je me concentre sur mes soins.", initials: "JY", bg_color: "rgba(13,75,88,.4)",   text_color: "var(--l-teal-xl)", sort_order: 1 },
-  { id: "2", name: "Thierry Bales",    role: "Artisan BTP, Darmstadt – Allemagne", text: "Je suis sur chantier toute la journée. L'agent IA répond à mes clients pendant que je travaille. Mon taux de no-show a chuté de 40% grâce aux rappels automatiques.", initials: "TB", bg_color: "rgba(170,189,216,.15)", text_color: "var(--l-blue)", sort_order: 2 },
-  { id: "3", name: "Samy Glo",         role: "Esthéticienne, Paris",            text: "Je n'y connaissais rien en informatique. Le wizard est tellement bien guidé que même moi j'ai réussi ! Mon agenda est plein depuis le premier mois.", initials: "SG", bg_color: "rgba(221,170,64,.15)", text_color: "var(--l-gold)", sort_order: 3 },
+// Témoignages affichés tant qu'aucun n'est publié depuis l'admin. Rôle et texte
+// sont dans les traductions (lp_default_testis), dans le même ordre.
+const DEFAULT_TESTIMONIALS: Omit<Testimonial, "role" | "text">[] = [
+  { id: "1", name: "Josiane Yollande", initials: "JY", bg_color: "rgba(13,75,88,.4)",     text_color: "var(--l-teal-xl)", sort_order: 1 },
+  { id: "2", name: "Thierry Bales",    initials: "TB", bg_color: "rgba(170,189,216,.15)", text_color: "var(--l-blue)",    sort_order: 2 },
+  { id: "3", name: "Samy Glo",         initials: "SG", bg_color: "rgba(221,170,64,.15)",  text_color: "var(--l-gold)",    sort_order: 3 },
 ];
+
+// Écrit à la main plutôt qu'avec Intl : la page est rendue côté serveur (Node)
+// puis hydratée, et le navigateur n'a pas toujours les mêmes données ICU (type
+// d'espace insécable) — un écart de caractère casse l'hydratation.
+function formatPrice(n: number, lang: Lang) {
+  const [int, dec] = n.toFixed(2).split(".");
+  if (lang === "en") return `€${int}.${dec}`;
+  if (lang === "nl") return `€\u00a0${int},${dec}`;
+  return `${int},${dec}\u00a0€`;
+}
+
+// Dans une traduction, « **texte** » est affiché en gras.
+function withBold(s: string) {
+  return s.split("**").map((part, i) => (i % 2 ? <strong key={i}>{part}</strong> : part));
+}
 
 export default function LandingPage() {
   const router = useRouter();
@@ -34,11 +52,15 @@ export default function LandingPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [tenantCount, setTenantCount] = useState<number | null>(null);
-  const [testimonials, setTestimonials] = useState<Testimonial[]>(DEFAULT_TESTIMONIALS);
+  const [apiTestimonials, setApiTestimonials] = useState<Testimonial[] | null>(null);
   // Parrainage : un visiteur arrivé par le badge d'un site client ou par un lien
   // de parrainage (?ref=slug) garde son code jusqu'à l'inscription.
   const [signupHref, setSignupHref] = useState("/onboarding");
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+
+  const testimonials: Testimonial[] = apiTestimonials
+    ?? DEFAULT_TESTIMONIALS.map((d, i) => ({ ...d, ...t.lp_default_testis[i] }));
+  const price = (n: number) => formatPrice(n, lang);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -58,9 +80,12 @@ export default function LandingPage() {
     if (!hash.includes("error=")) return;
     const params = new URLSearchParams(hash.slice(1));
     const code = params.get("error_code") ?? "";
-    const desc = params.get("error_description") ?? "Lien invalide ou expiré";
+    // getLang() et non `t` : cet effet s'exécute avant que le LanguageProvider
+    // n'ait appliqué la langue du visiteur (son effet passe après celui-ci).
+    const tl = translations[getLang()];
+    const desc = params.get("error_description") ?? tl.lp_auth_invalid;
     const msg = code === "otp_expired"
-      ? "Ce lien de confirmation a expiré. Reconnectez-vous pour en recevoir un nouveau."
+      ? tl.lp_auth_expired
       : decodeURIComponent(desc.replace(/\+/g, " "));
     window.history.replaceState(null, "", "/");
     router.replace(`/login?auth_error=${encodeURIComponent(msg)}`);
@@ -80,7 +105,7 @@ export default function LandingPage() {
   useEffect(() => {
     fetch(`${API_URL}/api/v1/public/testimonials`)
       .then((r) => r.ok ? r.json() : null)
-      .then((d) => { if (Array.isArray(d) && d.length > 0) setTestimonials(d); })
+      .then((d) => { if (Array.isArray(d) && d.length > 0) setApiTestimonials(d); })
       .catch(() => {});
   }, []);
 
@@ -100,7 +125,7 @@ export default function LandingPage() {
     );
     document.querySelectorAll("[data-r]:not(.on)").forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, [testimonials]);
+  }, [apiTestimonials]);
 
   useEffect(() => {
     const barsEl = document.getElementById("hero-bars");
@@ -138,7 +163,7 @@ export default function LandingPage() {
 
       {/* ── MOBILE MENU ── */}
       <div className={`l-mobile-menu${mobileMenuOpen ? " open" : ""}`}>
-        <button className="l-mobile-menu-close" onClick={closeMobile} aria-label="Fermer">×</button>
+        <button className="l-mobile-menu-close" onClick={closeMobile} aria-label={t.lp_close}>×</button>
         <a href="#features" onClick={closeMobile}>{t.lp_nav_feat}</a>
         <a href="#how" onClick={closeMobile}>{t.lp_nav_how}</a>
         <a href="#pricing" onClick={closeMobile}>{t.lp_nav_pricing}</a>
@@ -178,7 +203,7 @@ export default function LandingPage() {
                 <Link href={signupHref} className="l-btn l-btn-primary" style={{ padding: "9px 20px", fontSize: "14px" }} onClick={trackLead}>{t.lp_nav_start}</Link>
               </>
             )}
-            <button className="l-nav-hamburger" onClick={() => setMobileMenuOpen(true)} aria-label="Menu">
+            <button className="l-nav-hamburger" onClick={() => setMobileMenuOpen(true)} aria-label={t.lp_menu}>
               <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
                 <path d="M2 4h14M2 9h14M2 14h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
               </svg>
@@ -193,7 +218,7 @@ export default function LandingPage() {
         <div className="l-hero-bg" />
         <div className="l-hero-grid" />
         <div className="l-hero-content">
-          <div className="l-hero-badge">✦ <span>Agents IA</span> — Telegram, WhatsApp &amp; email intégrés</div>
+          <div className="l-hero-badge">✦ <span>{t.lp_badge_hl}</span> {t.lp_badge_rest}</div>
           <h1>{t.lp_h1}<br /><span className="l-gradient-text">{t.lp_h1b}</span></h1>
           <p className="l-hero-sub">{t.lp_sub}</p>
           <div className="l-hero-ctas">
@@ -203,11 +228,12 @@ export default function LandingPage() {
             <Link href="/login" className="l-btn l-btn-ghost l-btn-lg">{t.lp_cta2}</Link>
           </div>
           <div className="l-hero-trust">
-            <span>✓ Sans carte bancaire</span>
-            <span className="l-hero-trust-dot">·</span>
-            <span>✓ En ligne en 15 minutes</span>
-            <span className="l-hero-trust-dot">·</span>
-            <span>✓ Annulation à tout moment</span>
+            {t.lp_hero_trust.map((item, i) => (
+              <span key={item} style={{ display: "contents" }}>
+                {i > 0 && <span className="l-hero-trust-dot">·</span>}
+                <span>✓ {item}</span>
+              </span>
+            ))}
           </div>
           <div className="l-hero-stats">
             <div className="l-hero-stat"><strong>{tenantCount !== null ? `${tenantCount}+` : "500+"}</strong><span>{t.lp_stat1}</span></div>
@@ -220,14 +246,14 @@ export default function LandingPage() {
         <div className="l-hero-visual">
           <div style={{ position: "relative" }}>
             <div className="l-float-card l-float-1">
-              <div className="l-float-label">Nouveaux RDV</div>
+              <div className="l-float-label">{t.lp_mock_new_appts}</div>
               <div className="l-float-val">↑ +12</div>
-              <div style={{ fontSize: "11px", color: "var(--l-text-3)", marginTop: "2px" }}>cette semaine</div>
+              <div style={{ fontSize: "11px", color: "var(--l-text-3)", marginTop: "2px" }}>{t.lp_mock_this_week}</div>
             </div>
             <div className="l-float-card l-float-2">
-              <div className="l-float-label">Nouveau lead</div>
+              <div className="l-float-label">{t.lp_mock_new_lead}</div>
               <div style={{ fontSize: "13px", color: "var(--l-text)", marginTop: "2px" }}>🩺 Marie Dupont</div>
-              <div style={{ fontSize: "11px", color: "var(--l-text-3)" }}>il y a 3 minutes</div>
+              <div style={{ fontSize: "11px", color: "var(--l-text-3)" }}>{t.lp_mock_ago}</div>
             </div>
             <div className="l-dash-frame">
               <div className="l-dash-bar">
@@ -238,32 +264,30 @@ export default function LandingPage() {
               </div>
               <div className="l-dash-body">
                 <div className="l-dash-sidebar">
-                  <div className="l-dash-nav-item active">📊 Dashboard</div>
-                  <div className="l-dash-nav-item">🌐 Mon site</div>
-                  <div className="l-dash-nav-item">👥 Clients</div>
-                  <div className="l-dash-nav-item">📅 Rendez-vous</div>
-                  <div className="l-dash-nav-item">🤖 Agents IA</div>
+                  {t.lp_mock_nav.map((item, i) => (
+                    <div key={item} className={`l-dash-nav-item${i === 0 ? " active" : ""}`}>{item}</div>
+                  ))}
                 </div>
                 <div className="l-dash-main">
                   <div className="l-dash-cards">
                     <div className="l-dash-card">
-                      <div className="l-dash-card-label">Visiteurs / 30j</div>
-                      <div className="l-dash-card-value">1 248</div>
-                      <div className="l-dash-card-delta">↑ 18% ce mois</div>
+                      <div className="l-dash-card-label">{t.lp_mock_visitors}</div>
+                      <div className="l-dash-card-value">{t.lp_mock_visitors_n}</div>
+                      <div className="l-dash-card-delta">{t.lp_mock_visitors_delta}</div>
                     </div>
                     <div className="l-dash-card">
-                      <div className="l-dash-card-label">Leads reçus</div>
+                      <div className="l-dash-card-label">{t.lp_mock_leads}</div>
                       <div className="l-dash-card-value">34</div>
-                      <div className="l-dash-card-delta">↑ 8 nouveaux</div>
+                      <div className="l-dash-card-delta">{t.lp_mock_leads_delta}</div>
                     </div>
                     <div className="l-dash-card">
-                      <div className="l-dash-card-label">RDV confirmés</div>
+                      <div className="l-dash-card-label">{t.lp_mock_appts}</div>
                       <div className="l-dash-card-value">21</div>
-                      <div className="l-dash-card-delta">↑ 12 ce mois</div>
+                      <div className="l-dash-card-delta">{t.lp_mock_appts_delta}</div>
                     </div>
                   </div>
                   <div className="l-dash-chart">
-                    <div className="l-dash-chart-title">Réservations — 7 derniers jours</div>
+                    <div className="l-dash-chart-title">{t.lp_mock_chart}</div>
                     <div className="l-bars" id="hero-bars">
                       {[0, 1, 2, 3, 4, 5, 6].map((i) => (
                         <div key={i} className="lbar" />
@@ -282,7 +306,7 @@ export default function LandingPage() {
         <div className="l-container">
           <div className="l-logos-label">{t.lp_for_pros}</div>
           <div className="l-logos-row">
-            {["🩺 Infirmier·ère", "🦴 Kinésithérapeute", "🔧 Artisan", "✂️ Esthéticien·ne", "⚖️ Consultant·e", "💆 Coach", "🍽️ Restaurateur·rice", "🛒 Commerçant·e"].map((p) => (
+            {t.lp_professions.map((p) => (
               <span key={p} className="l-logo-item">{p}</span>
             ))}
           </div>
@@ -302,11 +326,7 @@ export default function LandingPage() {
               <h3>{t.lp_feat1_t}</h3>
               <p>{t.lp_feat1_d}</p>
               <ul className="l-feat-list">
-                <li>9 étapes guidées pas à pas</li>
-                <li>Éditeur visuel no-code</li>
-                <li>SEO automatique inclus</li>
-                <li>Domaine personnalisé (.be, .fr, .com…)</li>
-                <li>Annuaire professionnel public</li>
+                {t.lp_feat1_list.map((li) => <li key={li}>{li}</li>)}
               </ul>
             </div>
 
@@ -315,12 +335,7 @@ export default function LandingPage() {
               <h3>{t.lp_feat2_t}</h3>
               <p>{t.lp_feat2_d}</p>
               <ul className="l-feat-list">
-                <li>Créneaux disponibles en temps réel</li>
-                <li>Réservations de groupe (capacité par créneau configurable)</li>
-                <li>Confirmation + rappel email automatique</li>
-                <li>Gestion des indisponibilités &amp; congés</li>
-                <li>Widget embarquable sur votre site actuel</li>
-                <li>Zéro no-show grâce aux rappels</li>
+                {t.lp_feat2_list.map((li) => <li key={li}>{li}</li>)}
               </ul>
             </div>
 
@@ -329,14 +344,7 @@ export default function LandingPage() {
               <h3>{t.lp_feat3_t}</h3>
               <p>{t.lp_feat3_d}</p>
               <ul className="l-feat-list">
-                <li>Pipeline visuel Kanban &amp; liste de leads</li>
-                <li>Timeline horodatée des échanges par client</li>
-                <li>Pièces jointes par contact (ordonnances, devis…)</li>
-                <li>Campagnes email ciblées (clients inactifs, étiquette)</li>
-                <li>Export CSV &amp; import de contacts</li>
-                <li>Agents IA Telegram, WhatsApp &amp; email</li>
-                <li>Analytics comportementaux + potentiel de demande locale</li>
-                <li>Connexion Google Analytics 4 native</li>
+                {t.lp_feat3_list.map((li) => <li key={li}>{li}</li>)}
               </ul>
             </div>
 
@@ -345,12 +353,7 @@ export default function LandingPage() {
               <h3>{t.lp_feat4_t}</h3>
               <p>{t.lp_feat4_d}</p>
               <ul className="l-feat-list">
-                <li>PDF professionnel aux couleurs de votre marque</li>
-                <li>Format UBL 2.1 conforme norme EU EN 16931</li>
-                <li>Génération automatique depuis un rendez-vous</li>
-                <li>Envoi par email avec pièces jointes (PDF + XML)</li>
-                <li>Suivi des statuts : Brouillon → Envoyée → Payée</li>
-                <li>Numérotation automatique (ex : FAC-2025-0001)</li>
+                {t.lp_feat4_list.map((li) => <li key={li}>{li}</li>)}
               </ul>
             </div>
 
@@ -451,20 +454,13 @@ export default function LandingPage() {
             <div className="l-price-card" data-r="" data-d="1">
               <div className="l-price-plan">{t.lp_plan1_n}</div>
               <div className="l-price-amount">
-                <span style={{ fontSize: "38px", fontWeight: 700, letterSpacing: "-.02em" }}>29,90€</span>
-                <span style={{ fontSize: "14px", color: "var(--l-text-3)", marginLeft: "4px" }}>/mois</span>
+                <span style={{ fontSize: "38px", fontWeight: 700, letterSpacing: "-.02em" }}>{price(29.9)}</span>
+                <span style={{ fontSize: "14px", color: "var(--l-text-3)", marginLeft: "4px" }}>{t.lp_per_month}</span>
               </div>
               <p className="l-price-desc">{t.lp_plan1_d}</p>
               <div className="l-price-divider" />
               <ul className="l-price-features">
-                <li>Site vitrine complet (8 photos galerie)</li>
-                <li>Réservations en ligne</li>
-                <li>100 contacts CRM</li>
-                <li>Emails automatiques (RDV, rappels)</li>
-                <li>Export CSV des contacts</li>
-                <li>Agent IA vitrine (chatbot public)</li>
-                <li>Annuaire professionnel public</li>
-                <li>Support email</li>
+                {t.lp_plan1_list.map((li) => <li key={li}>{withBold(li)}</li>)}
               </ul>
               <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "10px" }}>
                 <Link href={signupHref} className="l-btn l-btn-ghost" style={{ width: "100%", justifyContent: "center", whiteSpace: "nowrap" }} onClick={trackLead}>{t.lp_waitlist}</Link>
@@ -476,53 +472,30 @@ export default function LandingPage() {
               <div className="l-price-badge">{t.lp_popular}</div>
               <div className="l-price-plan">{t.lp_plan2_n}</div>
               <div className="l-price-amount">
-                <span style={{ fontSize: "38px", fontWeight: 700, color: "var(--l-gold)", letterSpacing: "-.02em" }}>59,90€</span>
-                <span style={{ fontSize: "14px", color: "var(--l-text-3)", marginLeft: "4px" }}>/mois</span>
+                <span style={{ fontSize: "38px", fontWeight: 700, color: "var(--l-gold)", letterSpacing: "-.02em" }}>{price(59.9)}</span>
+                <span style={{ fontSize: "14px", color: "var(--l-text-3)", marginLeft: "4px" }}>{t.lp_per_month}</span>
               </div>
               <p className="l-price-desc">{t.lp_plan2_d}</p>
               <div className="l-price-divider" />
               <ul className="l-price-features">
-                <li>Site vitrine complet (16 photos galerie)</li>
-                <li>Réservations illimitées + de groupe</li>
-                <li>1 000 contacts CRM</li>
-                <li>Timeline, Kanban &amp; notes horodatées</li>
-                <li><strong>5 pièces jointes/contact</strong> (ordonnances, devis…)</li>
-                <li>Campagnes email ciblées</li>
-                <li>3 agents IA (vitrine, support client, assistant)</li>
-                <li>Analytics comportementaux + demande locale</li>
-                <li>Connexion Google Analytics 4</li>
-                <li>Facturation électronique (PDF + UBL 2.1 EU)</li>
-                <li>Domaine personnalisé inclus</li>
-                <li>Widget embarquable sur site externe</li>
-                <li>Support prioritaire 24/7</li>
+                {t.lp_plan2_list.map((li) => <li key={li}>{withBold(li)}</li>)}
               </ul>
               <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "10px" }}>
                 <Link href={signupHref} className="l-btn l-btn-primary l-btn-featured" style={{ width: "100%", justifyContent: "center", whiteSpace: "nowrap" }} onClick={trackLead}>{t.lp_waitlist_arr}</Link>
-                <span style={{ fontSize: "12px", color: "var(--l-text-3)" }}>✓ Sans carte bancaire &nbsp;·&nbsp; 14 jours offerts</span>
+                <span style={{ fontSize: "12px", color: "var(--l-text-3)" }}>{t.lp_price_trial_note}</span>
               </div>
             </div>
 
             <div className="l-price-card" data-r="" data-d="3">
               <div className="l-price-plan">{t.lp_plan3_n}</div>
               <div className="l-price-amount">
-                <span style={{ fontSize: "38px", fontWeight: 700, letterSpacing: "-.02em" }}>99,90€</span>
-                <span style={{ fontSize: "14px", color: "var(--l-text-3)", marginLeft: "4px" }}>/mois</span>
+                <span style={{ fontSize: "38px", fontWeight: 700, letterSpacing: "-.02em" }}>{price(99.9)}</span>
+                <span style={{ fontSize: "14px", color: "var(--l-text-3)", marginLeft: "4px" }}>{t.lp_per_month}</span>
               </div>
               <p className="l-price-desc">{t.lp_plan3_d}</p>
               <div className="l-price-divider" />
               <ul className="l-price-features">
-                <li>Tout du plan Pro (24 photos galerie)</li>
-                <li>Contacts illimités</li>
-                <li><strong>10 pièces jointes/contact</strong> · packs supplémentaires disponibles</li>
-                <li>Facturation illimitée (PDF + UBL 2.1 EU)</li>
-                <li>Campagnes email illimitées</li>
-                <li>Personnalisation CSS avancée</li>
-                <li><strong>Jusqu&apos;à 3 espaces de travail indépendants</strong></li>
-                <li>Membres d&apos;équipe illimités</li>
-                <li>Calendrier indépendant par espace de travail</li>
-                <li>Onboarding personnalisé</li>
-                <li>Refonte design par notre équipe — 1 site inclus (sur demande)</li>
-                <li>Account manager dédié</li>
+                {t.lp_plan3_list.map((li) => <li key={li}>{withBold(li)}</li>)}
               </ul>
               <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "10px" }}>
                 <Link href={signupHref} className="l-btn l-btn-ghost" style={{ width: "100%", justifyContent: "center", whiteSpace: "nowrap" }} onClick={trackLead}>{t.lp_waitlist}</Link>
@@ -532,7 +505,7 @@ export default function LandingPage() {
 
           </div>
           <p style={{ textAlign: "center", fontSize: "13px", color: "var(--l-text-3)", marginTop: "24px" }}>
-            💳 Paiement sécurisé Stripe · Annulation à tout moment · Prix HT
+            {t.lp_price_footer}
           </p>
         </div>
       </section>
@@ -602,7 +575,7 @@ export default function LandingPage() {
               <Link href="/login">{t.lp_nav_login}</Link>
               <Link href={signupHref}>{t.lp_footer_create}</Link>
               <Link href="/blog">Blog</Link>
-              <Link href="/outils/demande-locale">Outil gratuit : demande locale</Link>
+              <Link href="/outils/demande-locale">{t.lp_footer_tool}</Link>
             </div>
             <div className="l-footer-col">
               <h4>{t.lp_footer_contact_h}</h4>
@@ -629,38 +602,12 @@ export default function LandingPage() {
           __html: serializeJsonLd({
             "@context": "https://schema.org",
             "@type": "FAQPage",
-            mainEntity: [
-              {
-                "@type": "Question",
-                name: "Est-ce vraiment sans carte bancaire pour l'essai ?",
-                acceptedAnswer: { "@type": "Answer", text: "Oui, 14 jours d'essai complet sans aucune information de paiement. Vous entrez votre carte uniquement si vous décidez de continuer." },
-              },
-              {
-                "@type": "Question",
-                name: "En combien de temps mon site est-il en ligne ?",
-                acceptedAnswer: { "@type": "Answer", text: "En moyenne 15 minutes. Notre wizard vous guide étape par étape : logo, couleurs, services, disponibilités. À la fin, vous cliquez 'Publier' et c'est en ligne." },
-              },
-              {
-                "@type": "Question",
-                name: "Dois-je avoir des connaissances techniques ?",
-                acceptedAnswer: { "@type": "Answer", text: "Aucune. Klientys est conçu pour des non-techniciens : infirmières, artisans, kinés. Si vous savez utiliser WhatsApp, vous savez utiliser Klientys." },
-              },
-              {
-                "@type": "Question",
-                name: "Puis-je utiliser mon propre nom de domaine ?",
-                acceptedAnswer: { "@type": "Answer", text: "Oui. Sur le plan Pro vous pouvez connecter votre domaine existant (ex. www.mon-cabinet.fr) ou en acheter un nouveau directement depuis Klientys." },
-              },
-              {
-                "@type": "Question",
-                name: "Que se passe-t-il si j'annule mon abonnement ?",
-                acceptedAnswer: { "@type": "Answer", text: "Vous conservez l'accès jusqu'à la fin de la période payée. Aucun frais caché, aucune pénalité. Vos données sont exportables à tout moment." },
-              },
-              {
-                "@type": "Question",
-                name: "Les agents IA fonctionnent-ils vraiment 24h/24 ?",
-                acceptedAnswer: { "@type": "Answer", text: "Oui. Une fois configurés, l'agent vitrine répond aux visiteurs de votre site et l'agent support répond sur Telegram et WhatsApp, même quand vous dormez." },
-              },
-            ],
+            // Mêmes questions que la FAQ affichée, dans la langue affichée.
+            mainEntity: FAQ_KEYS.map(([qKey, aKey]) => ({
+              "@type": "Question",
+              name: t[qKey],
+              acceptedAnswer: { "@type": "Answer", text: t[aKey] },
+            })),
           }),
         }}
       />
@@ -671,7 +618,7 @@ export default function LandingPage() {
         <Link href="/login" className="l-btn l-btn-ghost" style={{ padding: "12px 20px" }}>{t.lp_nav_login}</Link>
       </div>
 
-      <CookieBanner privacyUrl="/legal/privacy" />
+      <CookieBanner privacyUrl="/legal/privacy" lang={lang} />
 
     </div>
   );

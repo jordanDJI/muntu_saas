@@ -81,10 +81,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(orgJsonLd) }}
         />
-        {/* GA4 + Meta Pixel de Klientys : site marketing uniquement, après consentement */}
-        <KlientysTracking />
         <ErrorReporter />
-        <LanguageProvider>{children}</LanguageProvider>
+        <LanguageProvider>
+          {/* GA4 + Meta Pixel de Klientys : site marketing uniquement, après consentement.
+              Dans le LanguageProvider pour afficher la bannière cookies dans la langue du visiteur. */}
+          <KlientysTracking />
+          {children}
+        </LanguageProvider>
       </body>
     </html>
   );

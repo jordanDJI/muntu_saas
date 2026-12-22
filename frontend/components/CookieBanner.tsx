@@ -39,38 +39,76 @@ export function getCookieConsentDetail(consentKey: string = STORAGE_KEY_BASE): C
   return { analytics: decision === "accepted", marketing: decision === "accepted" };
 }
 
+type BannerLang = "fr" | "en" | "de" | "nl";
+
 interface CookieBannerProps {
   consentKey?: string;
   privacyUrl?: string;
   accentColor?: string;
+  /** Langue des textes. Absente → français (sites des tenants, qui n'ont pas de langue d'interface). */
+  lang?: BannerLang;
 }
 
-const CATEGORIES = [
-  {
-    key: "functional" as const,
-    label: "Fonctionnels",
-    desc: "Nécessaires au fonctionnement du site (session, préférences). Toujours actifs.",
-    locked: true,
-  },
-  {
-    key: "analytics" as const,
-    label: "Analytiques",
-    desc: "Mesure d'audience anonymisée via Google Analytics 4.",
-    locked: false,
-  },
-  {
-    key: "marketing" as const,
-    label: "Marketing",
-    desc: "Publicité ciblée et reciblage via Meta Pixel / GTM.",
-    locked: false,
-  },
+const CATEGORY_KEYS = [
+  { key: "functional" as const, locked: true },
+  { key: "analytics" as const,  locked: false },
+  { key: "marketing" as const,  locked: false },
 ];
+
+const BANNER_T = {
+  fr: {
+    aria: "Consentement cookies", title: "Gestion des cookies",
+    body: "Nous utilisons des cookies pour analyser votre navigation et améliorer votre expérience. Aucun cookie n'est déposé sans votre accord.",
+    more: "En savoir plus", refuse: "Tout refuser", accept: "Tout accepter", customize: "⚙️ Personnaliser mes choix",
+    back: "Retour", prefs: "Mes préférences", required: "Requis", save: "Sauvegarder mes préférences",
+    cat: {
+      functional: ["Fonctionnels", "Nécessaires au fonctionnement du site (session, préférences). Toujours actifs."],
+      analytics:  ["Analytiques", "Mesure d'audience anonymisée via Google Analytics 4."],
+      marketing:  ["Marketing", "Publicité ciblée et reciblage via Meta Pixel / GTM."],
+    },
+  },
+  en: {
+    aria: "Cookie consent", title: "Cookie settings",
+    body: "We use cookies to analyse your browsing and improve your experience. No cookie is set without your consent.",
+    more: "Learn more", refuse: "Reject all", accept: "Accept all", customize: "⚙️ Customise my choices",
+    back: "Back", prefs: "My preferences", required: "Required", save: "Save my preferences",
+    cat: {
+      functional: ["Functional", "Needed for the website to work (session, preferences). Always active."],
+      analytics:  ["Analytics", "Anonymised audience measurement via Google Analytics 4."],
+      marketing:  ["Marketing", "Targeted advertising and retargeting via Meta Pixel / GTM."],
+    },
+  },
+  de: {
+    aria: "Cookie-Einwilligung", title: "Cookie-Einstellungen",
+    body: "Wir verwenden Cookies, um Ihre Nutzung zu analysieren und Ihr Erlebnis zu verbessern. Ohne Ihre Zustimmung wird kein Cookie gesetzt.",
+    more: "Mehr erfahren", refuse: "Alle ablehnen", accept: "Alle akzeptieren", customize: "⚙️ Auswahl anpassen",
+    back: "Zurück", prefs: "Meine Einstellungen", required: "Erforderlich", save: "Einstellungen speichern",
+    cat: {
+      functional: ["Funktional", "Für den Betrieb der Website erforderlich (Sitzung, Einstellungen). Immer aktiv."],
+      analytics:  ["Analyse", "Anonymisierte Reichweitenmessung mit Google Analytics 4."],
+      marketing:  ["Marketing", "Gezielte Werbung und Retargeting über Meta Pixel / GTM."],
+    },
+  },
+  nl: {
+    aria: "Cookietoestemming", title: "Cookie-instellingen",
+    body: "We gebruiken cookies om uw surfgedrag te analyseren en uw ervaring te verbeteren. Zonder uw toestemming wordt geen cookie geplaatst.",
+    more: "Meer informatie", refuse: "Alles weigeren", accept: "Alles accepteren", customize: "⚙️ Mijn keuzes aanpassen",
+    back: "Terug", prefs: "Mijn voorkeuren", required: "Vereist", save: "Mijn voorkeuren opslaan",
+    cat: {
+      functional: ["Functioneel", "Nodig voor de werking van de website (sessie, voorkeuren). Altijd actief."],
+      analytics:  ["Analytisch", "Geanonimiseerde bezoekersmeting via Google Analytics 4."],
+      marketing:  ["Marketing", "Gerichte advertenties en retargeting via Meta Pixel / GTM."],
+    },
+  },
+} as const;
 
 export default function CookieBanner({
   consentKey = STORAGE_KEY_BASE,
   privacyUrl = "/legal/privacy",
   accentColor,
+  lang = "fr",
 }: CookieBannerProps) {
+  const tb = BANNER_T[lang] ?? BANNER_T.fr;
   const [state, setState]       = useState<"pending" | "needed" | "done">("pending");
   const [visible, setVisible]   = useState(false);
   const [view, setView]         = useState<"main" | "custom">("main");
@@ -114,7 +152,7 @@ export default function CookieBanner({
   return (
     <div
       role="dialog"
-      aria-label="Consentement cookies"
+      aria-label={tb.aria}
       className="fixed bottom-5 left-5 z-[9999] w-[min(340px,calc(100vw-24px))]"
       style={{
         transform: visible ? "translateY(0)" : "translateY(16px)",
@@ -140,13 +178,12 @@ export default function CookieBanner({
             <>
               <div className="flex items-center gap-2.5 mb-2.5">
                 <span className="text-xl leading-none">🍪</span>
-                <p className="font-bold text-sm" style={{ color: "#07222F" }}>Gestion des cookies</p>
+                <p className="font-bold text-sm" style={{ color: "#07222F" }}>{tb.title}</p>
               </div>
               <p className="text-xs leading-relaxed mb-4" style={{ color: "#5C7A8A" }}>
-                Nous utilisons des cookies pour analyser votre navigation et améliorer votre expérience.
-                Aucun cookie n&apos;est déposé sans votre accord.{" "}
+                {tb.body}{" "}
                 <a href={privacyUrl} className="underline hover:opacity-75" style={{ color: primary }}>
-                  En savoir plus
+                  {tb.more}
                 </a>
               </p>
               <div className="flex flex-col gap-2">
@@ -158,7 +195,7 @@ export default function CookieBanner({
                     onMouseEnter={e => (e.currentTarget.style.background = "#E2EAF0")}
                     onMouseLeave={e => (e.currentTarget.style.background = "#F4F8FA")}
                   >
-                    Tout refuser
+                    {tb.refuse}
                   </button>
                   <button
                     onClick={acceptAll}
@@ -167,7 +204,7 @@ export default function CookieBanner({
                     onMouseEnter={e => (e.currentTarget.style.opacity = "0.88")}
                     onMouseLeave={e => (e.currentTarget.style.opacity = "1")}
                   >
-                    Tout accepter
+                    {tb.accept}
                   </button>
                 </div>
                 <button
@@ -177,7 +214,7 @@ export default function CookieBanner({
                   onMouseEnter={e => (e.currentTarget.style.background = `${primary}14`)}
                   onMouseLeave={e => (e.currentTarget.style.background = `${primary}08`)}
                 >
-                  ⚙️ Personnaliser mes choix
+                  {tb.customize}
                 </button>
               </div>
             </>
@@ -191,15 +228,16 @@ export default function CookieBanner({
                   onClick={() => setView("main")}
                   className="text-xs hover:opacity-70 transition-opacity"
                   style={{ color: "#5C7A8A" }}
-                  aria-label="Retour"
+                  aria-label={tb.back}
                 >
-                  ← Retour
+                  ← {tb.back}
                 </button>
-                <p className="font-bold text-sm ml-auto" style={{ color: "#07222F" }}>Mes préférences</p>
+                <p className="font-bold text-sm ml-auto" style={{ color: "#07222F" }}>{tb.prefs}</p>
               </div>
 
               <div className="space-y-3 mb-4">
-                {CATEGORIES.map(cat => {
+                {CATEGORY_KEYS.map(cat => {
+                  const [catLabel, catDesc] = tb.cat[cat.key];
                   const isOn = cat.locked
                     ? true
                     : cat.key === "analytics" ? analytics : marketing;
@@ -215,15 +253,15 @@ export default function CookieBanner({
                     >
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 mb-0.5">
-                          <p className="text-xs font-semibold" style={{ color: "#07222F" }}>{cat.label}</p>
+                          <p className="text-xs font-semibold" style={{ color: "#07222F" }}>{catLabel}</p>
                           {cat.locked && (
                             <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
                               style={{ background: "#C6E5EA", color: "#0D4B58" }}>
-                              Requis
+                              {tb.required}
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] leading-relaxed" style={{ color: "#5C7A8A" }}>{cat.desc}</p>
+                        <p className="text-[11px] leading-relaxed" style={{ color: "#5C7A8A" }}>{catDesc}</p>
                       </div>
 
                       {/* Toggle switch */}
@@ -271,7 +309,7 @@ export default function CookieBanner({
                 onMouseEnter={e => (e.currentTarget.style.opacity = "0.88")}
                 onMouseLeave={e => (e.currentTarget.style.opacity = "1")}
               >
-                Sauvegarder mes préférences
+                {tb.save}
               </button>
             </>
           )}

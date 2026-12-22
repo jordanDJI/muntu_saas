@@ -21,6 +21,7 @@ from app.services import email as email_svc
 from app.services.google_indexing import notify_url_updated, notify_url_deleted
 from app.services.revalidate import revalidate_frontend_path
 from app.services.html_sanitize import sanitize_blog_html
+from app.services.blog_schedule import ScheduleError, parse_schedule
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -2375,18 +2376,61 @@ class BlogPostIn(BaseModel):
     status:          str = "draft"
     published_at:    Optional[str] = None
     lang:            str = "fr"
+    # Statut « scheduled » (migration 090) : heure de mise en ligne (ISO ; sans fuseau =
+    # heure de Paris) et texte du post LinkedIn à partager à ce moment-là.
+    scheduled_at:        Optional[str] = None
+    linkedin_commentary: Optional[str] = Field(None, max_length=2500)
 
+
+_BLOG_STATUSES = ("draft", "published", "scheduled")
 
 _BLOG_LIST_COLUMNS = ("id, slug, title, description, category, metier, status, published_at, "
                       "reading_minutes, lang, translation_group_id, translated_from, updated_at")
 _BLOG_LINKEDIN_COLUMNS = ", linkedin_post_urn, linkedin_shared_at"  # migration 087
+_BLOG_SCHEDULE_COLUMNS = ", scheduled_at, linkedin_pending_commentary, linkedin_share_error"  # migration 090
+
+
+def _select_blog(run, base: str):
+    """Lit avec les colonnes LinkedIn (087) et de programmation (090) si elles existent :
+    une base en retard sur les migrations garde une liste lisible au lieu d'une erreur."""
+    for cols in (base + _BLOG_LINKEDIN_COLUMNS + _BLOG_SCHEDULE_COLUMNS, base + _BLOG_LINKEDIN_COLUMNS):
+        try:
+            return run(cols)
+        except Exception as exc:
+            logger.warning("blog_post : colonnes absentes (migrations 087 / 090 ?) : %s", exc)
+    return run(base)
+
+
+def _check_blog_status(status: str) -> None:
+    if status not in _BLOG_STATUSES:
+        raise HTTPException(400, "Statut inconnu : brouillon, publié ou programmé.")
+
+
+def _schedule_columns(body: "BlogPostIn", lang: str, current_scheduled_at: Optional[str] = None) -> dict:
+    """Colonnes d'un article programmé. Le texte LinkedIn n'est gardé que pour un article
+    français : seuls ceux-là se partagent sur la page."""
+    try:
+        when = parse_schedule(body.scheduled_at, current=current_scheduled_at)
+    except ScheduleError as exc:
+        raise HTTPException(400, str(exc))
+    commentary = (body.linkedin_commentary or "").strip() or None
+    return {
+        "scheduled_at": when.isoformat(),
+        "linkedin_pending_commentary": commentary if lang == "fr" else None,
+        "linkedin_share_error": None,
+    }
+
+
+def _raise_if_schedule_columns_missing(exc: Exception) -> None:
+    if any(col in str(exc) for col in ("scheduled_at", "linkedin_pending_commentary", "linkedin_share_error")):
+        raise HTTPException(500, "Programmation indisponible : la migration 090 n'est pas appliquée.")
 
 
 @router.get("/content/blog")
 async def admin_list_blog(
     page: Optional[int] = Query(None, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    status: Optional[Literal["draft", "published"]] = None,
+    status: Optional[Literal["draft", "published", "scheduled"]] = None,
     q: Optional[str] = Query(None, max_length=80),
     admin=Depends(viewer_or_above),
 ):
@@ -2401,11 +2445,7 @@ async def admin_list_blog(
         query = lambda cols: (  # noqa: E731
             sb.table("blog_post").select(cols).order("created_at", desc=True).execute().data or []
         )
-        try:
-            return query(columns + _BLOG_LINKEDIN_COLUMNS)
-        except Exception as exc:
-            logger.warning("blog_post : colonnes LinkedIn absentes (migration 087 ?) : %s", exc)
-            return query(columns)
+        return _select_blog(query, columns)
 
     start = (page - 1) * page_size
 
@@ -2418,11 +2458,7 @@ async def admin_list_blog(
             query = query.or_(f"title.ilike.*{term}*,slug.ilike.*{term}*")
         return query.order("created_at", desc=True).range(start, start + page_size - 1).execute()
 
-    try:
-        res = run(_BLOG_LIST_COLUMNS + _BLOG_LINKEDIN_COLUMNS)
-    except Exception as exc:
-        logger.warning("blog_post : colonnes LinkedIn absentes (migration 087 ?) : %s", exc)
-        res = run(_BLOG_LIST_COLUMNS)
+    res = _select_blog(run, _BLOG_LIST_COLUMNS)
     return {"items": res.data or [], "total": res.count or 0, "page": page, "page_size": page_size}
 
 
@@ -2515,9 +2551,10 @@ async def propose_blog_post(request: Request, body: BlogProposeIn, x_content_age
 
 @router.post("/content/blog")
 async def admin_create_blog(body: BlogPostIn, admin=Depends(get_current_admin)):
+    _check_blog_status(body.status)
     lang = body.lang if body.lang in _BLOG_LANGS else "fr"
     sb  = get_supabase_admin()
-    row = sb.table("blog_post").insert({
+    data = {
         "slug":            body.slug,
         "title":           body.title,
         "description":     body.description,
@@ -2528,8 +2565,16 @@ async def admin_create_blog(body: BlogPostIn, admin=Depends(get_current_admin)):
         "status":          body.status,
         "published_at":    _resolve_published_at(body.status, body.published_at),
         "lang":            lang,
-    }).execute().data[0]
-    _log(admin, "create_blog_post", payload={"slug": body.slug, "title": body.title, "lang": lang})
+    }
+    if body.status == "scheduled":
+        data.update(_schedule_columns(body, lang))
+    try:
+        row = sb.table("blog_post").insert(data).execute().data[0]
+    except Exception as exc:
+        _raise_if_schedule_columns_missing(exc)
+        raise
+    _log(admin, "create_blog_post", payload={"slug": body.slug, "title": body.title, "lang": lang,
+                                             "status": body.status, "scheduled_at": data.get("scheduled_at")})
     path = _blog_path(lang, body.slug)
     await _revalidate_blog_change(path)
     if body.status == "published":
@@ -2549,8 +2594,9 @@ async def admin_update_blog(post_id: str, body: BlogPostIn, admin=Depends(get_cu
     before = before.data if before else None
     if not before:
         raise HTTPException(404, "Article introuvable")
+    _check_blog_status(body.status)
 
-    row = sb.table("blog_post").update({
+    data = {
         "slug":            body.slug,
         "title":           body.title,
         "description":     body.description,
@@ -2562,10 +2608,28 @@ async def admin_update_blog(post_id: str, body: BlogPostIn, admin=Depends(get_cu
         "published_at":    _resolve_published_at(body.status, body.published_at, before.get("published_at")),
         "lang":            lang,
         "updated_at":      _dt.utcnow().isoformat(),
-    }).eq("id", post_id).execute().data
+    }
+    # Colonnes de programmation (migration 090) : touchées seulement quand l'article
+    # est ou était programmé, pour que les autres enregistrements ne dépendent pas
+    # de la migration.
+    if body.status == "scheduled":
+        current = None
+        if before.get("status") == "scheduled":
+            cur = sb.table("blog_post").select("scheduled_at").eq("id", post_id).limit(1).execute().data
+            current = cur[0].get("scheduled_at") if cur else None
+        data.update(_schedule_columns(body, lang, current))
+    elif before.get("status") == "scheduled":
+        # Déprogrammé (repassé en brouillon) ou publié tout de suite.
+        data.update({"scheduled_at": None, "linkedin_pending_commentary": None})
+    try:
+        row = sb.table("blog_post").update(data).eq("id", post_id).execute().data
+    except Exception as exc:
+        _raise_if_schedule_columns_missing(exc)
+        raise
     if not row:
         raise HTTPException(404, "Article introuvable")
-    _log(admin, "update_blog_post", payload={"id": post_id, "slug": body.slug, "lang": lang})
+    _log(admin, "update_blog_post", payload={"id": post_id, "slug": body.slug, "lang": lang,
+                                             "status": body.status, "scheduled_at": data.get("scheduled_at")})
     path = _blog_path(lang, body.slug)
     await _revalidate_blog_change(path)
 

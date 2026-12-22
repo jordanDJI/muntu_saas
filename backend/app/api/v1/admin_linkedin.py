@@ -135,7 +135,14 @@ async def propose_linkedin_texts(body: HooksIn, admin=Depends(get_current_admin)
 
 @router.post("/content/blog/{post_id}/linkedin-share")
 async def share_blog_post(post_id: str, body: ShareIn, admin=Depends(get_current_admin)):
-    sb = get_supabase_admin()
+    result = await share_post(get_supabase_admin(), post_id, body.commentary)
+    _log(admin, "linkedin_share_blog_post", payload={"id": post_id, "urn": result["post_urn"]})
+    return result
+
+
+async def share_post(sb, post_id: str, commentary: str) -> dict:
+    """Partage un article publié sur la page LinkedIn. Utilisé par le bouton « in Partager »
+    et par la publication programmée (services/blog_schedule.py, migration 090)."""
     rows = (
         sb.table("blog_post")
         .select("id, slug, title, description, category, status, lang, linkedin_post_urn")
@@ -157,7 +164,7 @@ async def share_blog_post(post_id: str, body: ShareIn, admin=Depends(get_current
             url=linkedin.tracked_url(f"{base}{_blog_path('fr', post['slug'])}", post["slug"]),
             title=post["title"],
             description=post.get("description"),
-            commentary=body.commentary,
+            commentary=commentary,
             # Même image que la balise og:image de l'article (charte Klientys).
             image_url=f"{base}/api/og/blog?title={quote(post['title'])}"
                       + (f"&category={quote(post['category'])}" if post.get("category") else ""),
@@ -167,6 +174,12 @@ async def share_blog_post(post_id: str, body: ShareIn, admin=Depends(get_current
         raise HTTPException(502, f"LinkedIn a refusé la publication : {exc}")
 
     now = datetime.now(timezone.utc).isoformat()
+    # L'identifiant du post d'abord, seul : c'est lui qui empêche un second partage.
     sb.table("blog_post").update({"linkedin_post_urn": urn, "linkedin_shared_at": now}).eq("id", post_id).execute()
-    _log(admin, "linkedin_share_blog_post", payload={"id": post_id, "slug": post["slug"], "urn": urn})
+    try:
+        sb.table("blog_post").update(
+            {"linkedin_pending_commentary": None, "linkedin_share_error": None}
+        ).eq("id", post_id).execute()
+    except Exception:
+        logger.warning("blog_post : colonnes de programmation absentes (migration 090 ?)", exc_info=True)
     return {"post_urn": urn, "post_url": linkedin.post_url(urn), "shared_at": now}

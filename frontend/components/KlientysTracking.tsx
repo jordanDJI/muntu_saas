@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import Script from "next/script";
 import CookieBanner, { getCookieConsentDetail } from "./CookieBanner";
+import { useLanguage } from "../contexts/LanguageContext";
 
 const GA4_ID = "G-C04SHMVM34";
 const META_PIXEL_ID = "26855191664139076";
@@ -33,6 +34,7 @@ function isMarketingPath(pathname: string): boolean {
  */
 export default function KlientysTracking() {
   const pathname = usePathname() ?? "/";
+  const { lang } = useLanguage();
   const [scope, setScope] = useState<"unknown" | "marketing" | "other">("unknown");
   const [consent, setConsent] = useState({ analytics: false, marketing: false });
 
@@ -57,7 +59,7 @@ export default function KlientysTracking() {
   return (
     <>
       {/* La landing affiche déjà sa bannière ; les autres pages marketing n'en avaient pas. */}
-      {pathname !== "/" && <CookieBanner privacyUrl="/legal/privacy" />}
+      {pathname !== "/" && <CookieBanner privacyUrl="/legal/privacy" lang={lang} />}
 
       {consent.analytics && (
         <>

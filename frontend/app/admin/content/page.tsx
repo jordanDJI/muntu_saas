@@ -37,7 +37,49 @@ type BlogPost = {
   reading_minutes: number; status: string; published_at?: string; updated_at?: string;
   lang?: string; translation_group_id?: string; translated_from?: string;
   linkedin_post_urn?: string | null; linkedin_shared_at?: string | null;
+  // Publication programmée (migration 090)
+  scheduled_at?: string | null; linkedin_pending_commentary?: string | null; linkedin_share_error?: string | null;
 };
+
+// Programmation : saisie et affichage toujours à l'heure de Paris, quel que soit le fuseau
+// de l'ordinateur. L'heure part sans fuseau ; le backend la lit à l'heure de Paris.
+const PARIS_TZ = "Europe/Paris";
+
+/** ISO (UTC) → valeur d'un champ datetime-local, à l'heure de Paris. */
+function toParisInput(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: PARIS_TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(d).map((p) => [p.type, p.value]));
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+/** « mar. 24/12 à 08:30 » (heure de Paris). */
+function fmtParis(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const day = d.toLocaleDateString("fr-FR", { timeZone: PARIS_TZ, weekday: "short", day: "2-digit", month: "2-digit" });
+  const time = d.toLocaleTimeString("fr-FR", { timeZone: PARIS_TZ, hour: "2-digit", minute: "2-digit" });
+  return `${day} à ${time}`;
+}
+
+/** Même affichage pour une heure saisie (« AAAA-MM-JJTHH:MM », déjà à l'heure de Paris) :
+ *  lue comme UTC et formatée en UTC pour ne pas dépendre du fuseau de l'ordinateur. */
+function fmtParisInput(value: string): string {
+  const d = new Date(`${value}:00Z`);
+  if (Number.isNaN(d.getTime())) return "";
+  const day = d.toLocaleDateString("fr-FR", { timeZone: "UTC", weekday: "short", day: "2-digit", month: "2-digit" });
+  const time = d.toLocaleTimeString("fr-FR", { timeZone: "UTC", hour: "2-digit", minute: "2-digit" });
+  return `${day} à ${time}`;
+}
+
+/** Demain 8 h 30 (heure de Paris) : valeur proposée quand on choisit « Programmé ». */
+function defaultScheduleInput(): string {
+  return `${toParisInput(new Date(Date.now() + 86_400_000).toISOString()).slice(0, 10)}T08:30`;
+}
 
 // Partage sur la page LinkedIn de Klientys (migration 087) : articles FR publiés,
 // une seule fois, déclenché à la main — jamais par l'agent de contenu.
@@ -212,7 +254,10 @@ const BLANK_TESTI: Omit<Testimonial, "id"> = {
 const STATUS_BADGE: Record<string, { bg: string; color: string }> = {
   published: { bg: "rgba(74,202,122,0.12)", color: "#4ACA7A" },
   draft:     { bg: "rgba(221,170,64,0.12)", color: "#DDAA40" },
+  scheduled: { bg: "rgba(125,184,240,0.14)", color: "#7DB8F0" },
 };
+
+const STATUS_LABEL: Record<string, string> = { draft: "Brouillon", published: "Publié", scheduled: "Programmé" };
 
 function slugify(s: string) {
   return s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
@@ -243,7 +288,9 @@ export default function ContentPage() {
   const [posts, setPosts] = useState<BlogPost[]>([]);
   const [postTotal, setPostTotal] = useState(0);
   const [postPage, setPostPage] = useState(1);
-  const [postStatus, setPostStatus] = useState<"" | "draft" | "published">("");
+  const [postStatus, setPostStatus] = useState<"" | "draft" | "published" | "scheduled">("");
+  // Heure de mise en ligne en cours de saisie (« AAAA-MM-JJTHH:MM », heure de Paris)
+  const [scheduleInput, setScheduleInput] = useState("");
   const [postQuery, setPostQuery] = useState("");
   const [editPost, setEditPost] = useState<Partial<BlogPost> | null>(null);
   const [previewHtml, setPreviewHtml] = useState(false);
@@ -309,7 +356,8 @@ export default function ContentPage() {
           <a href={linkedinPostUrl(p.linkedin_post_urn)} target="_blank" rel="noopener noreferrer"
             className="text-xs" style={{ color: K.success }} title="Voir le post sur LinkedIn">in ✓</a>
         ) : liReady && (
-          <button onClick={() => setShareModal({ post: p, text: defaultCommentary(p.title, p.description) })}
+          // Après un partage programmé en échec, le texte prévu est repris.
+          <button onClick={() => setShareModal({ post: p, text: p.linkedin_pending_commentary || defaultCommentary(p.title, p.description) })}
             disabled={busy} className="text-xs" style={{ color: "#4C9BE8" }} title="Partager sur la page LinkedIn">
             in Partager
           </button>
@@ -373,8 +421,16 @@ export default function ContentPage() {
     setEditPost(p);
     setPreviewHtml(false);
     setOriginalStatus(p.id ? p.status ?? null : null);
-    setShareChecked(true);
-    setShareText(null);
+    setScheduleInput(toParisInput(p.scheduled_at));
+    // Article déjà programmé : la case et le texte reprennent ce qui a été enregistré.
+    const scheduled = p.status === "scheduled";
+    setShareChecked(scheduled ? !!p.linkedin_pending_commentary : true);
+    setShareText(scheduled ? p.linkedin_pending_commentary ?? null : null);
+  };
+
+  const setStatus = (status: string) => {
+    setEditPost((p) => ({ ...p, status }));
+    if (status === "scheduled" && !scheduleInput) setScheduleInput(defaultScheduleInput());
   };
 
   /** La liste ne porte pas le corps HTML : on charge l'article complet avant d'éditer,
@@ -385,30 +441,41 @@ export default function ContentPage() {
     } catch (e: any) { showToast(`Erreur : ${e.message}`, false); }
   };
 
-  // La case n'apparaît qu'à la première publication d'un article français jamais partagé.
+  // La case n'apparaît qu'à la première publication — immédiate ou programmée — d'un article
+  // français jamais partagé. Programmé : le partage part à l'heure de mise en ligne.
+  const isScheduled = editPost?.status === "scheduled";
   const offerShare = !!(editPost && liReady && (editPost.lang ?? "fr") === "fr"
-    && editPost.status === "published" && originalStatus !== "published" && !editPost.linkedin_post_urn);
+    && (editPost.status === "published" || isScheduled) && originalStatus !== "published" && !editPost.linkedin_post_urn);
 
   // ── Blog handlers ──
   const savePost = async () => {
     if (!editPost?.title || !editPost?.slug) { showToast("Titre et slug requis", false); return; }
+    if (isScheduled && !scheduleInput) { showToast("Choisissez la date et l'heure de mise en ligne", false); return; }
     setBusy(true);
     try {
       const method = editPost.id ? "PATCH" : "POST";
       const path = editPost.id ? `/api/v1/admin/content/blog/${editPost.id}` : "/api/v1/admin/content/blog";
       const commentary = shareText ?? defaultCommentary(editPost.title, editPost.description);
-      const shareAfterSave = offerShare && shareChecked && commentary.trim().length > 0;
+      const wantsShare = offerShare && shareChecked && commentary.trim().length > 0;
+      // Programmé : le texte est enregistré pour plus tard. Si la case n'est pas affichée
+      // (connexion LinkedIn expirée entre-temps), on garde le texte déjà enregistré.
+      const scheduledCommentary = offerShare ? (wantsShare ? commentary : null) : editPost.linkedin_pending_commentary ?? null;
       const saved = await adminFetch<BlogPost>(path, { method, body: JSON.stringify({
         slug: editPost.slug, title: editPost.title, description: editPost.description || null,
         category: editPost.category || null, metier: editPost.metier || null,
         body_html: editPost.body_html || null, reading_minutes: editPost.reading_minutes || 5,
         status: editPost.status || "draft",
-        published_at: editPost.published_at || null,
+        // Programmé : la date affichée sera celle de la mise en ligne réelle.
+        published_at: isScheduled ? null : editPost.published_at || null,
         lang: editPost.lang || "fr",
+        scheduled_at: isScheduled ? scheduleInput : null,
+        linkedin_commentary: isScheduled ? scheduledCommentary : null,
       }) });
-      showToast(editPost.id ? "Article mis à jour ✓" : "Article créé ✓");
+      showToast(isScheduled
+        ? `Programmé pour ${fmtParis(saved?.scheduled_at)}${scheduledCommentary ? " · partage LinkedIn prévu" : ""} ✓`
+        : editPost.id ? "Article mis à jour ✓" : "Article créé ✓");
       setEditPost(null);
-      if (shareAfterSave && saved?.id) await shareToLinkedIn(saved.id, commentary);
+      if (wantsShare && !isScheduled && saved?.id) await shareToLinkedIn(saved.id, commentary);
       await loadPosts();
     } catch (e: any) { showToast(`Erreur : ${e.message}`, false); }
     finally { setBusy(false); }
@@ -553,7 +620,7 @@ export default function ContentPage() {
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2 mb-3">
-              {([["", "Tous"], ["draft", "Brouillons"], ["published", "Publiés"]] as const).map(([value, label]) => (
+              {([["", "Tous"], ["draft", "Brouillons"], ["scheduled", "Programmés"], ["published", "Publiés"]] as const).map(([value, label]) => (
                 <button key={value} onClick={() => { setPostStatus(value); setPostPage(1); }}
                   className="px-3 py-1 rounded-full text-xs"
                   style={postStatus === value
@@ -595,9 +662,20 @@ export default function ContentPage() {
                           </td>
                           <td className="px-4 py-3 text-xs hidden sm:table-cell" style={{ color: K.muted }}>{p.category ?? "—"}</td>
                           <td className="px-4 py-3">
-                            <span className="text-[10px] px-1.5 py-0.5 rounded-full" style={{ background: b.bg, color: b.color }}>
-                              {p.status === "published" ? "Publié" : "Brouillon"}
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full whitespace-nowrap" style={{ background: b.bg, color: b.color }}>
+                              {STATUS_LABEL[p.status] ?? "Brouillon"}
                             </span>
+                            {p.status === "scheduled" && p.scheduled_at && (
+                              <p className="text-[10px] mt-1 whitespace-nowrap" style={{ color: "#7DB8F0" }}>{fmtParis(p.scheduled_at)}</p>
+                            )}
+                            {p.status === "scheduled" && p.linkedin_pending_commentary && (
+                              <p className="text-[10px] mt-0.5 whitespace-nowrap" style={{ color: "#4C9BE8" }}>+ post LinkedIn</p>
+                            )}
+                            {p.linkedin_share_error && !p.linkedin_post_urn && (
+                              <p className="text-[10px] mt-1" style={{ color: K.danger }} title={p.linkedin_share_error}>
+                                Partage LinkedIn échoué
+                              </p>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-right hidden sm:table-cell">
                             <div className="flex items-center gap-3 justify-end whitespace-nowrap">{postActions(p)}</div>
@@ -672,27 +750,47 @@ export default function ContentPage() {
                     <input {...inp} type="number" min={1} max={60} value={editPost.reading_minutes ?? 5}
                       onChange={(e) => setEditPost((p) => ({ ...p, reading_minutes: Number(e.target.value) }))} />
                   </Field>
-                  <Field label="Date de publication">
-                    <input {...inp} type="date" value={editPost.published_at ?? ""}
-                      onChange={(e) => setEditPost((p) => ({ ...p, published_at: e.target.value }))} />
-                  </Field>
+                  {isScheduled ? (
+                    <Field label="Date de publication">
+                      <p className="text-[11px] py-2" style={{ color: "rgba(170,189,216,0.45)" }}>
+                        Celle de la mise en ligne
+                      </p>
+                    </Field>
+                  ) : (
+                    <Field label="Date de publication">
+                      <input {...inp} type="date" value={editPost.published_at ?? ""}
+                        onChange={(e) => setEditPost((p) => ({ ...p, published_at: e.target.value }))} />
+                    </Field>
+                  )}
                 </div>
 
                 <Field label="Statut">
                   <div className="flex gap-2">
-                    {["draft", "published"].map((s) => (
-                      <button key={s} onClick={() => setEditPost((p) => ({ ...p, status: s }))}
-                        className="flex-1 py-1.5 rounded-lg text-xs transition-colors"
-                        style={editPost.status === s
-                          ? { background: s === "published" ? "rgba(74,202,122,0.15)" : "rgba(221,170,64,0.15)",
-                              color: s === "published" ? K.success : K.gold,
-                              border: `1px solid ${s === "published" ? "rgba(74,202,122,0.3)" : "rgba(221,170,64,0.3)"}` }
-                          : { background: "rgba(170,189,216,0.05)", color: K.muted, border: `1px solid ${K.border}` }}>
-                        {s === "draft" ? "Brouillon" : "Publié"}
-                      </button>
-                    ))}
+                    {["draft", "scheduled", "published"].map((s) => {
+                      const b = STATUS_BADGE[s];
+                      return (
+                        <button key={s} onClick={() => setStatus(s)}
+                          className="flex-1 py-1.5 rounded-lg text-xs transition-colors"
+                          style={editPost.status === s
+                            ? { background: b.bg, color: b.color, border: `1px solid ${b.color}55` }
+                            : { background: "rgba(170,189,216,0.05)", color: K.muted, border: `1px solid ${K.border}` }}>
+                          {STATUS_LABEL[s]}
+                        </button>
+                      );
+                    })}
                   </div>
                 </Field>
+
+                {isScheduled && (
+                  <Field label="Mise en ligne le (heure de Paris)">
+                    <input {...inp} type="datetime-local" value={scheduleInput}
+                      min={toParisInput(new Date().toISOString())}
+                      onChange={(e) => setScheduleInput(e.target.value)} />
+                    <p className="text-[10px] mt-1" style={{ color: "rgba(170,189,216,0.4)" }}>
+                      L&apos;article passe en ligne au plus tard 5 minutes après cette heure. Pour annuler, repassez-le en brouillon.
+                    </p>
+                  </Field>
+                )}
 
                 <Field label={
                   <div className="flex items-center justify-between">
@@ -721,7 +819,7 @@ export default function ContentPage() {
                   <div className="rounded-lg p-3 space-y-2" style={{ background: "rgba(10,102,194,0.08)", border: "1px solid rgba(10,102,194,0.3)" }}>
                     <label className="flex items-center gap-2 text-xs cursor-pointer" style={{ color: K.text }}>
                       <input type="checkbox" checked={shareChecked} onChange={(e) => setShareChecked(e.target.checked)} />
-                      Partager sur la page LinkedIn à la publication
+                      {isScheduled ? "Partager sur la page LinkedIn à la mise en ligne" : "Partager sur la page LinkedIn à la publication"}
                     </label>
                     {shareChecked && (
                       <>
@@ -743,7 +841,9 @@ export default function ContentPage() {
                 <button onClick={savePost} disabled={busy}
                   className="w-full py-2 rounded-xl text-sm font-medium disabled:opacity-50"
                   style={{ background: K.teal, color: "#fff" }}>
-                  {busy ? "Enregistrement…" : editPost.id ? "Mettre à jour" : "Créer l'article"}
+                  {busy ? "Enregistrement…"
+                    : isScheduled ? (scheduleInput ? `Programmer pour ${fmtParisInput(scheduleInput)}` : "Programmer")
+                    : editPost.id ? "Mettre à jour" : "Créer l'article"}
                 </button>
               </div>
             </div>
