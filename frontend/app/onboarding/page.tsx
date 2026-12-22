@@ -284,6 +284,11 @@ export default function OnboardingPage() {
       return;
     }
 
+    // Inscription par email : l'espace sera créé sur /auth/callback, où GA4 n'est pas
+    // chargé. Sans cet envoi, ces inscriptions n'apparaissaient jamais dans GA4 et ne
+    // pouvaient pas être rattachées à leur source (LinkedIn, courrier…).
+    if ((window as any).gtag) (window as any).gtag("event", "sign_up", { method: "email" });
+
     // Email de confirmation envoyé — step 2 se fera après confirmation
     setEmailPending(true);
     setLoading(false);

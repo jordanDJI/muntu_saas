@@ -52,6 +52,59 @@ function defaultCommentary(title?: string, description?: string) {
   return [title?.trim(), description?.trim(), "À lire sur le blog Klientys :"].filter(Boolean).join("\n\n");
 }
 
+type ArticleContent = { title: string; description?: string | null; body_html?: string | null };
+
+/** Trois textes de post proposés par Gemini à partir de l'article ; un clic en reprend un
+ *  dans la zone de texte, où il reste modifiable. Rien n'est publié sans validation. */
+function HookSuggestions({ load, onPick }: { load: () => Promise<ArticleContent>; onPick: (text: string) => void }) {
+  const [state, setState] = useState<{ loading: boolean; posts: string[]; error: string; picked: number | null }>(
+    { loading: false, posts: [], error: "", picked: null },
+  );
+
+  const propose = async () => {
+    setState((s) => ({ ...s, loading: true, error: "" }));
+    try {
+      const article = await load();
+      const res = await adminFetch<{ posts: string[] }>("/api/v1/admin/content/blog/linkedin-hooks", {
+        method: "POST",
+        body: JSON.stringify({ title: article.title, description: article.description || null, body_html: article.body_html || null }),
+      });
+      setState({ loading: false, posts: res.posts, error: "", picked: null });
+    } catch (e: any) {
+      setState((s) => ({ ...s, loading: false, error: e.message }));
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2 flex-wrap">
+        <button type="button" onClick={propose} disabled={state.loading}
+          className="px-3 py-1.5 rounded-lg text-xs font-medium disabled:opacity-50"
+          style={{ background: "rgba(221,170,64,0.12)", color: K.gold, border: "1px solid rgba(221,170,64,0.35)" }}>
+          {state.loading ? "Rédaction en cours… (10 à 30 s)" : state.posts.length ? "✨ Proposer 3 autres textes" : "✨ Proposer 3 textes"}
+        </button>
+        <span className="text-[10px]" style={{ color: "rgba(170,189,216,0.4)" }}>
+          Rédigés par l&apos;IA à partir de l&apos;article : relisez avant de publier.
+        </span>
+      </div>
+      {state.error && <p className="text-xs" style={{ color: K.danger }}>{state.error}</p>}
+      {state.posts.map((text, i) => (
+        <div key={i} className="rounded-lg p-2.5 space-y-1.5"
+          style={{ background: K.card2, border: `1px solid ${state.picked === i ? K.gold : K.border}` }}>
+          <p className="text-xs whitespace-pre-wrap max-h-40 overflow-y-auto" style={{ color: K.text }}>{text}</p>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px]" style={{ color: "rgba(170,189,216,0.4)" }}>{text.length} caractères</span>
+            <button type="button" onClick={() => { onPick(text); setState((s) => ({ ...s, picked: i })); }}
+              className="text-xs font-medium" style={{ color: state.picked === i ? K.success : K.tealXL }}>
+              {state.picked === i ? "Repris ✓" : "Utiliser ce texte"}
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const POSTS_PER_PAGE = 20;
 
 const LANG_LABELS: Record<string, string> ={ fr: "🇫🇷 FR", en: "🇬🇧 EN", de: "🇩🇪 DE", nl: "🇳🇱 NL" };
@@ -581,11 +634,15 @@ export default function ContentPage() {
                     </label>
                     {shareChecked && (
                       <>
-                        <textarea {...inp} rows={5} maxLength={2500}
+                        <HookSuggestions
+                          // L'éditeur peut contenir des modifications non enregistrées : on envoie l'écran.
+                          load={async () => ({ title: editPost.title ?? "", description: editPost.description, body_html: editPost.body_html })}
+                          onPick={setShareText} />
+                        <textarea {...inp} rows={8} maxLength={2500}
                           value={shareText ?? defaultCommentary(editPost.title, editPost.description)}
                           onChange={(e) => setShareText(e.target.value)} />
                         <p className="text-[10px]" style={{ color: "rgba(170,189,216,0.4)" }}>
-                          Le lien de l&apos;article et son image sont ajoutés automatiquement sous ce texte.
+                          Le lien de l&apos;article (suivi dans GA4 : source « linkedin ») et son image sont ajoutés automatiquement sous ce texte.
                         </p>
                       </>
                     )}
@@ -746,13 +803,19 @@ export default function ContentPage() {
       {shareModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(0,0,0,0.6)" }}
           onClick={(e) => { if (e.target === e.currentTarget && !busy) setShareModal(null); }}>
-          <div className="w-full max-w-lg rounded-xl p-5 space-y-3" style={{ background: K.card, border: `1px solid ${K.border}` }}>
+          <div className="w-full max-w-lg rounded-xl p-5 space-y-3 max-h-[90vh] overflow-y-auto" style={{ background: K.card, border: `1px solid ${K.border}` }}>
             <h3 className="text-sm font-medium" style={{ color: K.text }}>Partager sur la page LinkedIn</h3>
             <p className="text-xs" style={{ color: K.muted }}>{shareModal.post.title}</p>
-            <textarea {...inp} rows={6} maxLength={2500} value={shareModal.text}
+            <HookSuggestions
+              // La liste ne porte pas le corps de l'article : on le charge à la demande.
+              load={() => adminFetch<BlogPost>(`/api/v1/admin/content/blog/${shareModal.post.id}`)
+                .then((p) => ({ title: p.title, description: p.description, body_html: p.body_html }))}
+              onPick={(text) => setShareModal((m) => (m ? { ...m, text } : m))} />
+            <textarea {...inp} rows={8} maxLength={2500} value={shareModal.text}
               onChange={(e) => setShareModal((m) => (m ? { ...m, text: e.target.value } : m))} />
             <p className="text-[10px]" style={{ color: "rgba(170,189,216,0.4)" }}>
-              Le lien de l&apos;article et son image sont ajoutés automatiquement. Un article ne se partage qu&apos;une fois.
+              Le lien de l&apos;article (suivi dans GA4 : source « linkedin ») et son image sont ajoutés automatiquement.
+              Un article ne se partage qu&apos;une fois.
             </p>
             <div className="flex gap-2 justify-end">
               <button onClick={() => setShareModal(null)} disabled={busy} className="px-3 py-1.5 rounded-lg text-xs"

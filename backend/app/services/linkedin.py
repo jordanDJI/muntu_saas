@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import html
 import json
 import logging
 import re
@@ -110,6 +111,110 @@ def default_commentary(title: str, description: str | None) -> str:
         parts.append(description.strip())
     parts.append("À lire sur le blog Klientys :")
     return "\n\n".join(parts)
+
+
+def tracked_url(url: str, campaign: str, content: str = "page") -> str:
+    """Lien de l'article avec paramètres UTM. Dans GA4, les visites venues du post
+    apparaissent sous la source « linkedin », campagne = slug de l'article.
+    `content` distingue la page Klientys (« page ») d'un lien posté ailleurs.
+    La balise canonical de l'article reste l'URL nue : pas de contenu dupliqué."""
+    sep = "&" if "?" in url else "?"
+    return url + sep + urlencode({
+        "utm_source": "linkedin", "utm_medium": "social",
+        "utm_campaign": campaign, "utm_content": content,
+    })
+
+
+# ── Propositions de texte (Gemini) ─────────────────────────────────────────────
+# Le texte par défaut (titre + résumé + « À lire sur le blog ») est le format le
+# moins lu sur LinkedIn. Gemini propose 3 versions à partir de l'article ; la
+# personne choisit et corrige avant publication, rien ne part sans elle.
+
+HOOKS_COUNT = 3
+HOOK_MAX = 2500  # = limite de ShareIn.commentary
+ARTICLE_TEXT_MAX = 12000
+
+HOOKS_SYSTEM = """Tu rédiges des posts LinkedIn pour la page entreprise de Klientys, un logiciel
+tout-en-un (site internet, réservation en ligne, gestion des clients, facturation) pour les TPE
+et PME de tous secteurs : artisans, commerces, restaurants, instituts de beauté, coachs,
+professions de santé, etc.
+
+Lecteurs : dirigeants de TPE et PME, indépendants, et ceux qui les conseillent (experts-comptables,
+CCI, chambres de métiers, réseaux d'accompagnement).
+
+À partir de l'article fourni, écris 3 posts DIFFÉRENTS, chacun avec son angle :
+1. un problème concret que vivent les lecteurs, tiré de l'article ;
+2. une erreur fréquente ou une idée reçue que l'article corrige ;
+3. un conseil pratique, applicable dès cette semaine.
+
+Structure de chaque post :
+- une accroche de 1 à 2 lignes (moins de 150 caractères) : c'est tout ce qui s'affiche avant
+  « … voir plus », elle doit donner envie de lire la suite sans être racoleuse ;
+- 2 à 4 idées concrètes tirées de l'article, en lignes courtes séparées par une ligne vide ;
+- une question ouverte à la fin, qui invite à partager une expérience réelle.
+
+Règles strictes :
+- Vouvoiement, ton direct et simple, sans jargon ni formules publicitaires.
+- N'utilise QUE les faits présents dans l'article. N'invente aucun chiffre, aucune statistique,
+  aucun témoignage, aucun client. S'il n'y a pas de chiffre dans l'article, n'en mets pas.
+- Pas d'URL, pas de « lien en commentaire » : le lien de l'article est ajouté automatiquement
+  sous le post.
+- Aucun hashtag (ils ne seraient pas cliquables) et 2 emojis au plus par post.
+- Pas d'appel du type « likez », « commentez si », « partagez » : LinkedIn pénalise ces formules.
+- Cite Klientys au plus une fois par post, et seulement si c'est naturel.
+- 1 300 caractères au plus par post.
+
+Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour :
+{"posts": ["texte du post 1", "texte du post 2", "texte du post 3"]}"""
+
+
+def article_text(body_html: str | None, limit: int = ARTICLE_TEXT_MAX) -> str:
+    """Texte brut de l'article pour le modèle : moins de jetons, aucune balise."""
+    text = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", body_html or "", flags=re.S | re.I)
+    text = re.sub(r"<br\s*/?>|</(p|h[1-6]|li|ul|ol|div|blockquote)>", "\n", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    text = re.sub(r"[ \t\u00a0]+", " ", text)
+    text = re.sub(r" *\n *", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()[:limit]
+
+
+def parse_hooks(raw: str | None) -> list[str]:
+    """Propositions extraites de la réponse du modèle ; [] si elle est illisible."""
+    raw = raw or ""
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return []
+    try:
+        data = json.loads(raw[start:end + 1])
+    except ValueError:
+        return []
+    posts = data.get("posts") if isinstance(data, dict) else None
+    if not isinstance(posts, list):
+        return []
+    out = []
+    for post in posts:
+        if isinstance(post, str) and post.strip():
+            out.append(re.sub(r"\n{3,}", "\n\n", post.strip())[:HOOK_MAX])
+    return out[:HOOKS_COUNT]
+
+
+def propose_commentaries(title: str, description: str | None, body_html: str | None) -> list[str]:
+    """3 textes de post rédigés par Gemini (appel synchrone : lancer via asyncio.to_thread)."""
+    from app.services import llm
+
+    article = json.dumps({
+        "titre": title.strip(),
+        "resume": (description or "").strip(),
+        "article": article_text(body_html),
+    }, ensure_ascii=False)
+    raw = llm.chat_completion(
+        messages=[{"role": "user", "content": article}],
+        model="gemini-2.5-flash",
+        system_prompt=HOOKS_SYSTEM,
+    )
+    return parse_hooks(raw)
 
 
 def post_url(urn: str) -> str:

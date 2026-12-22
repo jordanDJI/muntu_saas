@@ -9,6 +9,7 @@ Règles convenues :
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 from urllib.parse import quote, urlencode
@@ -101,6 +102,31 @@ class ShareIn(BaseModel):
     commentary: str = Field(..., min_length=1, max_length=2500)
 
 
+class HooksIn(BaseModel):
+    """Contenu tel qu'il est à l'écran : dans l'éditeur, il n'est pas encore enregistré."""
+    title: str = Field(..., min_length=1, max_length=300)
+    description: str | None = Field(None, max_length=2000)
+    body_html: str | None = Field(None, max_length=300_000)
+
+
+@router.post("/content/blog/linkedin-hooks")
+async def propose_linkedin_texts(body: HooksIn, admin=Depends(get_current_admin)):
+    """3 propositions de texte pour le post, rédigées par Gemini à partir de l'article.
+    Rien n'est publié : la personne choisit, corrige, puis partage."""
+    if not linkedin.article_text(body.body_html) and not (body.description or "").strip():
+        raise HTTPException(400, "L'article est vide : rien à résumer.")
+    try:
+        posts = await asyncio.to_thread(
+            linkedin.propose_commentaries, body.title, body.description, body.body_html,
+        )
+    except Exception as exc:
+        logger.warning("Propositions de texte LinkedIn : Gemini indisponible", exc_info=True)
+        raise HTTPException(502, f"Gemini indisponible, réessayez plus tard ({str(exc)[:120]}).")
+    if not posts:
+        raise HTTPException(502, "Réponse de Gemini illisible, réessayez.")
+    return {"posts": posts}
+
+
 @router.post("/content/blog/{post_id}/linkedin-share")
 async def share_blog_post(post_id: str, body: ShareIn, admin=Depends(get_current_admin)):
     sb = get_supabase_admin()
@@ -121,7 +147,8 @@ async def share_blog_post(post_id: str, body: ShareIn, admin=Depends(get_current
     try:
         urn = await linkedin.share_article(
             sb,
-            url=f"{base}{_blog_path('fr', post['slug'])}",
+            # UTM : les visites venues du post sont identifiables dans GA4.
+            url=linkedin.tracked_url(f"{base}{_blog_path('fr', post['slug'])}", post["slug"]),
             title=post["title"],
             description=post.get("description"),
             commentary=body.commentary,

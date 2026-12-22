@@ -24,11 +24,15 @@ os.environ.setdefault("AGENT_LINK_SECRET", "test")
 
 from app.services.linkedin import (  # noqa: E402
     COMMENTARY_MAX,
+    HOOK_MAX,
+    article_text,
     days_left,
     default_commentary,
     escape_commentary,
+    parse_hooks,
     post_url,
     sign_state,
+    tracked_url,
     verify_state,
 )
 
@@ -84,6 +88,46 @@ class MiscTest(unittest.TestCase):
         self.assertEqual(days_left("2026-11-26T00:00:00+00:00", now), 10)
         self.assertEqual(days_left("2026-11-01T00:00:00Z", now), 0)
         self.assertIsNone(days_left(None, now))
+
+
+class TrackedUrlTest(unittest.TestCase):
+    def test_utm_parameters(self):
+        url = tracked_url("https://klientys.co/blog/prix-site", "prix-site")
+        self.assertEqual(
+            url,
+            "https://klientys.co/blog/prix-site?utm_source=linkedin&utm_medium=social"
+            "&utm_campaign=prix-site&utm_content=page",
+        )
+
+    def test_existing_query_string_is_kept(self):
+        url = tracked_url("https://klientys.co/blog/a?x=1", "a", content="profil")
+        self.assertTrue(url.startswith("https://klientys.co/blog/a?x=1&utm_source=linkedin"))
+        self.assertTrue(url.endswith("utm_content=profil"))
+
+
+class HooksTest(unittest.TestCase):
+    def test_article_text_strips_markup(self):
+        text = article_text(
+            "<h2>Relances</h2><p>Un devis&nbsp;oublié <strong>coûte</strong> cher.</p>"
+            "<script>alert(1)</script><ul><li>Point 1</li><li>Point 2</li></ul>"
+        )
+        self.assertEqual(text, "Relances\nUn devis oublié coûte cher.\nPoint 1\nPoint 2")
+        self.assertEqual(article_text(None), "")
+        self.assertEqual(len(article_text("<p>" + "a" * 50 + "</p>", limit=10)), 10)
+
+    def test_parse_hooks(self):
+        raw = '```json\n{"posts": ["  Un  ", "Deux\\n\\n\\n\\nlignes", "", 4, "Trois", "Quatre"]}\n```'
+        self.assertEqual(parse_hooks(raw), ["Un", "Deux\n\nlignes", "Trois"])
+
+    def test_parse_hooks_rejects_unreadable_answers(self):
+        self.assertEqual(parse_hooks("Désolé, je ne peux pas."), [])
+        self.assertEqual(parse_hooks('{"posts": "pas une liste"}'), [])
+        self.assertEqual(parse_hooks('{"posts": [}'), [])
+        self.assertEqual(parse_hooks(None), [])
+
+    def test_long_post_is_capped(self):
+        raw = '{"posts": ["' + "a" * (HOOK_MAX + 100) + '"]}'
+        self.assertEqual(len(parse_hooks(raw)[0]), HOOK_MAX)
 
 
 if __name__ == "__main__":
