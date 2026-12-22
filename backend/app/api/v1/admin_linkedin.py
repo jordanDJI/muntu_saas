@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
+from typing import Literal
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -107,6 +108,10 @@ class HooksIn(BaseModel):
     title: str = Field(..., min_length=1, max_length=300)
     description: str | None = Field(None, max_length=2000)
     body_html: str | None = Field(None, max_length=300_000)
+    # « page » : post de la page Klientys ; « profil » : post du profil personnel du
+    # fondateur, à la première personne, copié puis publié à la main.
+    target: Literal["page", "profil"] = "page"
+    persona: str | None = Field(None, max_length=linkedin.PERSONA_MAX)
 
 
 @router.post("/content/blog/linkedin-hooks")
@@ -118,6 +123,7 @@ async def propose_linkedin_texts(body: HooksIn, admin=Depends(get_current_admin)
     try:
         posts = await asyncio.to_thread(
             linkedin.propose_commentaries, body.title, body.description, body.body_html,
+            body.target, body.persona,
         )
     except Exception as exc:
         logger.warning("Propositions de texte LinkedIn : Gemini indisponible", exc_info=True)

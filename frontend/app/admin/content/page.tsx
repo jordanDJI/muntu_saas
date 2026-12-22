@@ -56,7 +56,12 @@ type ArticleContent = { title: string; description?: string | null; body_html?: 
 
 /** Trois textes de post proposés par Gemini à partir de l'article ; un clic en reprend un
  *  dans la zone de texte, où il reste modifiable. Rien n'est publié sans validation. */
-function HookSuggestions({ load, onPick }: { load: () => Promise<ArticleContent>; onPick: (text: string) => void }) {
+function HookSuggestions({ load, onPick, extra }: {
+  load: () => Promise<ArticleContent>;
+  onPick: (text: string) => void;
+  /** Paramètres en plus : { target: "profil", persona } pour le profil personnel. */
+  extra?: Record<string, unknown>;
+}) {
   const [state, setState] = useState<{ loading: boolean; posts: string[]; error: string; picked: number | null }>(
     { loading: false, posts: [], error: "", picked: null },
   );
@@ -67,7 +72,9 @@ function HookSuggestions({ load, onPick }: { load: () => Promise<ArticleContent>
       const article = await load();
       const res = await adminFetch<{ posts: string[] }>("/api/v1/admin/content/blog/linkedin-hooks", {
         method: "POST",
-        body: JSON.stringify({ title: article.title, description: article.description || null, body_html: article.body_html || null }),
+        body: JSON.stringify({
+          title: article.title, description: article.description || null, body_html: article.body_html || null, ...extra,
+        }),
       });
       setState({ loading: false, posts: res.posts, error: "", picked: null });
     } catch (e: any) {
@@ -101,6 +108,82 @@ function HookSuggestions({ load, onPick }: { load: () => Promise<ArticleContent>
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+// Posts pour le profil LinkedIn personnel du fondateur : rédigés à la première personne,
+// copiés puis publiés à la main (l'API LinkedIn n'écrit que sur la page Klientys).
+const SITE_URL = (process.env.NEXT_PUBLIC_APP_URL ?? "https://klientys.co").replace(/\/$/, "");
+const PERSONA_KEY = "klientys_linkedin_persona";
+const DEFAULT_PERSONA =
+  "Product Owner / Product Manager, avec une coloration Data & IA. Fondateur de Klientys, logiciel "
+  + "tout-en-un (site internet, réservation, gestion des clients, facturation) pour les TPE et PME de tous secteurs.";
+
+/** Lien de l'article suivi dans GA4 : source linkedin, contenu « profil » (≠ « page »). */
+const profileLink = (slug: string) => `${SITE_URL}/blog/${slug}?` + new URLSearchParams({
+  utm_source: "linkedin", utm_medium: "social", utm_campaign: slug, utm_content: "profil",
+}).toString();
+
+function readPersona(): string {
+  try { return localStorage.getItem(PERSONA_KEY) || DEFAULT_PERSONA; } catch { return DEFAULT_PERSONA; }
+}
+
+function ProfilePostModal({ post, onClose }: { post: BlogPost; onClose: () => void }) {
+  const [persona, setPersona] = useState(readPersona);
+  const [text, setText] = useState("");
+  const [copied, setCopied] = useState<"" | "text" | "link">("");
+
+  const savePersona = (value: string) => {
+    setPersona(value);
+    try { localStorage.setItem(PERSONA_KEY, value); } catch { /* navigation privée : non mémorisé */ }
+  };
+
+  const copy = async (what: "text" | "link") => {
+    try {
+      await navigator.clipboard.writeText(what === "text" ? text : profileLink(post.slug));
+      setCopied(what);
+      setTimeout(() => setCopied(""), 2000);
+    } catch { /* presse-papiers refusé : le texte reste sélectionnable dans la zone */ }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(0,0,0,0.6)" }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="w-full max-w-lg rounded-xl p-5 space-y-3 max-h-[90vh] overflow-y-auto" style={{ background: K.card, border: `1px solid ${K.border}` }}>
+        <h3 className="text-sm font-medium" style={{ color: K.text }}>Post pour votre profil LinkedIn</h3>
+        <p className="text-xs" style={{ color: K.muted }}>{post.title}</p>
+        <p className="text-[11px] leading-relaxed" style={{ color: "rgba(170,189,216,0.55)" }}>
+          Rien n&apos;est publié d&apos;ici : copiez le texte et publiez-le depuis votre profil, de préférence quelques
+          jours après le post de la page. Mettez le lien de l&apos;article en commentaire plutôt que dans le post.
+        </p>
+        <Field label="Votre profil — l'IA s'appuie sur cette description et n'invente rien d'autre">
+          <textarea {...inp} rows={3} maxLength={600} value={persona} onChange={(e) => savePersona(e.target.value)} />
+        </Field>
+        <HookSuggestions
+          load={() => adminFetch<BlogPost>(`/api/v1/admin/content/blog/${post.id}`)
+            .then((p) => ({ title: p.title, description: p.description, body_html: p.body_html }))}
+          extra={{ target: "profil", persona }}
+          onPick={setText} />
+        <textarea {...inp} rows={8} value={text} onChange={(e) => setText(e.target.value)}
+          placeholder="Choisissez un texte ci-dessus ou écrivez le vôtre." />
+        <div className="flex gap-2 flex-wrap justify-end">
+          <button onClick={onClose} className="px-3 py-1.5 rounded-lg text-xs"
+            style={{ color: K.muted, border: `1px solid ${K.border}` }}>Fermer</button>
+          <button onClick={() => copy("link")} className="px-3 py-1.5 rounded-lg text-xs"
+            style={{ color: K.tealXL, border: `1px solid ${K.border}` }} title="Lien suivi dans GA4 (contenu « profil »)">
+            {copied === "link" ? "Lien copié ✓" : "Copier le lien (pour le commentaire)"}
+          </button>
+          <button onClick={() => copy("text")} disabled={!text.trim()}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium disabled:opacity-50" style={{ background: K.teal, color: "#fff" }}>
+            {copied === "text" ? "Texte copié ✓" : "Copier le texte"}
+          </button>
+          <a href="https://www.linkedin.com/feed/?shareActive=true" target="_blank" rel="noopener noreferrer"
+            className="px-3 py-1.5 rounded-lg text-xs font-medium" style={{ background: "#0A66C2", color: "#fff" }}>
+            Ouvrir LinkedIn
+          </a>
+        </div>
+      </div>
     </div>
   );
 }
@@ -171,6 +254,7 @@ export default function ContentPage() {
   const [shareChecked, setShareChecked] = useState(true);
   const [shareText, setShareText] = useState<string | null>(null); // null = texte par défaut
   const [shareModal, setShareModal] = useState<{ post: BlogPost; text: string } | null>(null);
+  const [profilePost, setProfilePost] = useState<BlogPost | null>(null);
 
   // ── Testimonials state ──
   const [testis, setTestis] = useState<Testimonial[]>([]);
@@ -230,6 +314,13 @@ export default function ContentPage() {
             in Partager
           </button>
         )
+      )}
+      {(p.lang ?? "fr") === "fr" && p.status === "published" && (
+        // Pas de connexion LinkedIn requise : le texte est copié, puis publié à la main.
+        <button onClick={() => setProfilePost(p)} className="text-xs" style={{ color: K.gold }}
+          title="Textes à publier depuis votre profil LinkedIn personnel">
+          ✨ Profil
+        </button>
       )}
       <button onClick={() => editExisting(p.id)} className="text-xs" style={{ color: K.tealXL }}>Éditer</button>
       <button onClick={() => deletePost(p.id)} disabled={busy} className="text-xs" style={{ color: K.danger }}>Supprimer</button>
@@ -798,6 +889,8 @@ export default function ContentPage() {
           )}
         </div>
       )}
+
+      {profilePost && <ProfilePostModal post={profilePost} onClose={() => setProfilePost(null)} />}
 
       {/* Partage LinkedIn d'un article déjà publié */}
       {shareModal && (

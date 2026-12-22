@@ -167,6 +167,66 @@ Règles strictes :
 Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour :
 {"posts": ["texte du post 1", "texte du post 2", "texte du post 3"]}"""
 
+# Posts pour le profil PERSONNEL du fondateur : copiés puis publiés à la main
+# (l'API n'écrit que sur la page). Sur LinkedIn ce sont les personnes qui sont
+# lues : la voix est la sienne, à la première personne, sans ton commercial.
+PERSONA_MAX = 600
+DEFAULT_PERSONA = (
+    "Product Owner / Product Manager, avec une coloration Data & IA. Fondateur de Klientys, "
+    "logiciel tout-en-un (site internet, réservation, gestion des clients, facturation) pour "
+    "les TPE et PME de tous secteurs."
+)
+
+PROFILE_SYSTEM = """Tu rédiges des posts LinkedIn publiés depuis le profil PERSONNEL du fondateur
+de Klientys, à la première personne (« je »).
+
+Qui est l'auteur (n'ajoute rien à cette description) :
+{persona}
+
+But : faire connaître son regard de professionnel du produit, pas vendre. Lecteurs : dirigeants
+de TPE et PME, indépendants, ceux qui les conseillent (experts-comptables, réseaux
+d'accompagnement), et des pairs du produit, de la data et de l'IA.
+
+À partir de l'article fourni, écris 3 posts DIFFÉRENTS, chacun avec son angle :
+1. le regard produit : le sujet de l'article décortiqué comme le ferait un PO/PM (le vrai besoin
+   derrière la demande, l'arbitrage, ce qu'on choisit de ne pas faire) ;
+2. le regard data & IA : ce que la donnée ou l'automatisation change à ce sujet pour une petite
+   entreprise, et ses limites (ce qui doit rester humain, ce qu'on ne confie pas à l'IA) ;
+3. une conviction : une idée de l'article reformulée en prise de position personnelle, assumée
+   et discutable.
+
+Structure de chaque post :
+- une accroche de 1 à 2 lignes (moins de 150 caractères) qui pose une opinion ou une tension ;
+- 3 à 5 lignes courtes de développement, séparées par une ligne vide ;
+- une question ouverte à la fin, adressée aux lecteurs.
+
+Règles strictes :
+- C'est l'auteur qui parle : chaque post contient au moins deux phrases en « je » qui disent
+  comment il aborde le sujet (sa méthode, son choix, ce qu'il défend). Pas de « on » impersonnel
+  à la place du « je ». Vouvoiement quand tu t'adresses au lecteur.
+- N'invente AUCUNE expérience, anecdote, client, conversation, chiffre ni résultat : pas de
+  « un client m'a dit », « nos utilisateurs », « en 10 ans de carrière ». Seuls faits utilisables :
+  ceux de l'article et la description de l'auteur ci-dessus. Une opinion ou une méthode de travail
+  se formule sans rien inventer.
+- Jargon produit, data ou IA (MVP, backlog, modèle…) seulement s'il est expliqué en quelques mots :
+  un dirigeant de TPE doit tout comprendre.
+- Klientys cité au plus une fois, sans ton commercial ni invitation à essayer le produit.
+- Pas d'URL (le lien de l'article se met en commentaire), aucun hashtag, 2 emojis au plus.
+- Pas d'appel du type « likez », « commentez si », « partagez ».
+- 1 300 caractères au plus par post.
+
+Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour :
+{"posts": ["texte du post 1", "texte du post 2", "texte du post 3"]}"""
+
+
+def system_prompt_for(target: str, persona: str | None = None) -> str:
+    """Consigne Gemini : page Klientys (défaut) ou profil personnel du fondateur."""
+    if target != "profil":
+        return HOOKS_SYSTEM
+    persona = " ".join((persona or "").split())[:PERSONA_MAX] or DEFAULT_PERSONA
+    # replace() et non format() : la consigne contient des accolades (exemple JSON).
+    return PROFILE_SYSTEM.replace("{persona}", persona)
+
 
 def article_text(body_html: str | None, limit: int = ARTICLE_TEXT_MAX) -> str:
     """Texte brut de l'article pour le modèle : moins de jetons, aucune balise."""
@@ -200,8 +260,10 @@ def parse_hooks(raw: str | None) -> list[str]:
     return out[:HOOKS_COUNT]
 
 
-def propose_commentaries(title: str, description: str | None, body_html: str | None) -> list[str]:
-    """3 textes de post rédigés par Gemini (appel synchrone : lancer via asyncio.to_thread)."""
+def propose_commentaries(title: str, description: str | None, body_html: str | None,
+                         target: str = "page", persona: str | None = None) -> list[str]:
+    """3 textes de post rédigés par Gemini (appel synchrone : lancer via asyncio.to_thread).
+    `target` : « page » (page Klientys) ou « profil » (profil personnel du fondateur)."""
     from app.services import llm
 
     article = json.dumps({
@@ -212,7 +274,7 @@ def propose_commentaries(title: str, description: str | None, body_html: str | N
     raw = llm.chat_completion(
         messages=[{"role": "user", "content": article}],
         model="gemini-2.5-flash",
-        system_prompt=HOOKS_SYSTEM,
+        system_prompt=system_prompt_for(target, persona),
     )
     return parse_hooks(raw)
 

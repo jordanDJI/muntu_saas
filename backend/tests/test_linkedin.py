@@ -24,7 +24,10 @@ os.environ.setdefault("AGENT_LINK_SECRET", "test")
 
 from app.services.linkedin import (  # noqa: E402
     COMMENTARY_MAX,
+    DEFAULT_PERSONA,
     HOOK_MAX,
+    HOOKS_SYSTEM,
+    PERSONA_MAX,
     article_text,
     days_left,
     default_commentary,
@@ -32,6 +35,7 @@ from app.services.linkedin import (  # noqa: E402
     parse_hooks,
     post_url,
     sign_state,
+    system_prompt_for,
     tracked_url,
     verify_state,
 )
@@ -124,6 +128,22 @@ class HooksTest(unittest.TestCase):
         self.assertEqual(parse_hooks('{"posts": "pas une liste"}'), [])
         self.assertEqual(parse_hooks('{"posts": [}'), [])
         self.assertEqual(parse_hooks(None), [])
+
+    def test_page_prompt_by_default(self):
+        self.assertEqual(system_prompt_for("page"), HOOKS_SYSTEM)
+        self.assertEqual(system_prompt_for("inconnu", "ignoré"), HOOKS_SYSTEM)
+
+    def test_profile_prompt_uses_persona(self):
+        prompt = system_prompt_for("profil", "  PM   data\n& IA  ")
+        self.assertIn("PM data & IA", prompt)
+        self.assertNotIn("{persona}", prompt)
+        self.assertIn('{"posts": [', prompt)  # l'exemple JSON reste intact
+
+    def test_profile_prompt_falls_back_and_caps(self):
+        self.assertIn(DEFAULT_PERSONA, system_prompt_for("profil", "   "))
+        long = system_prompt_for("profil", "x" * (PERSONA_MAX + 50))
+        self.assertIn("x" * PERSONA_MAX, long)
+        self.assertNotIn("x" * (PERSONA_MAX + 1), long)
 
     def test_long_post_is_capped(self):
         raw = '{"posts": ["' + "a" * (HOOK_MAX + 100) + '"]}'
